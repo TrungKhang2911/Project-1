@@ -1,0 +1,519 @@
+/* ==========================================================================
+   AI Risk Studio — SaaS Workbench Views & Components
+   ========================================================================== */
+
+.wb-stack {
+  display: grid;
+  gap: 1.15rem;
+  animation: stepFadeIn 0.22s ease;
+}
+
+.wb-card {
+  display: grid;
+  gap: 1rem;
+  padding: 1.25rem 1.35rem;
+  border: 1px solid var(--border-subtle);
+  border-radius: 0.8rem;
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-sm);
+}
+
+.wb-card__header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.wb-card__title {
+  margin: 0;
+  font-size: 1.05rem;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.wb-card__sub {
+  margin: 0.15rem 0 0;
+  font-size: 0.84rem;
+  color: var(--text-muted);
+}
+
+/* Config Sub-tabs */
+.wb-seg-tabs {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+  padding: 0.25rem;
+  border: 1px solid var(--border-subtle);
+  border-radius: 0.6rem;
+  background: var(--bg-surface);
+  justify-self: start;
+}
+
+.wb-seg-tab {
+  padding: 0.45rem 0.85rem;
+  border: 0;
+  border-radius: 0.42rem;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 0.84rem;
+  font-weight: 600;
+  box-shadow: none;
+}
+
+.wb-seg-tab:hover:not(:disabled) {
+  background: var(--bg-surface-hover);
+  color: var(--text-primary);
+  transform: none;
+  box-shadow: none;
+}
+
+.wb-seg-tab--active {
+  background: var(--brand-primary) !important;
+  color: #ffffff !important;
+}
+
+/* Pattern Selectable Chips */
+.wb-chip-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.wb-pattern-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.45rem 0.75rem;
+  border: 1.5px solid var(--border-subtle);
+  border-radius: 0.55rem;
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  font-size: 0.82rem;
+  font-weight: 600;
+  cursor: pointer;
+  box-shadow: none;
+}
+
+.wb-pattern-chip:hover:not(:disabled) {
+  border-color: var(--border-accent);
+  color: var(--text-primary);
+  transform: none;
+}
+
+.wb-pattern-chip--active {
+  border-color: var(--border-accent);
+  background: var(--brand-subtle);
+  color: var(--brand-text);
+}
+
+.wb-pattern-chip code {
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+
+/* Discount Weight Progress Bar */
+.wb-discount-meter {
+  display: grid;
+  gap: 0.35rem;
+  padding: 0.75rem 0.95rem;
+  border: 1px solid var(--border-subtle);
+  border-radius: 0.6rem;
+  background: var(--bg-elevated);
+}
+
+.wb-discount-meter__top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 0.82rem;
+  font-weight: 600;
+}
+
+.wb-discount-meter__track {
+  height: 0.48rem;
+  border-radius: 999px;
+  background: var(--border-subtle);
+  overflow: hidden;
+}
+
+.wb-discount-meter__fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--brand-primary), #16a34a);
+  transition: width 0.25s ease;
+}
+
+/* Overview 4 KPI Cards */
+.wb-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.9rem;
+}
+
+.wb-kpi-card {
+  display: grid;
+  gap: 0.3rem;
+  padding: 1rem 1.15rem;
+  border: 1px solid var(--border-subtle);
+  border-radius: 0.75rem;
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-sm);
+}
+
+.wb-kpi-card__label {
+  font-size: 0.75rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+}
+
+.wb-kpi-card__value {
+  font-size: 1.45rem;
+  font-weight: 800;
+  color: var(--text-primary);
+  display: flex;
+  align-items: baseline;
+  gap: 0.45rem;
+}
+
+.wb-kpi-card__sub {
+  font-size: 0.78rem;
+  color: var(--text-secondary);
+}
+
+/* Overview 2-Column Split (5x5 Matrix + AI Executive Summary) */
+.wb-overview-split {
+  display: grid;
+  grid-template-columns: minmax(340px, 1fr) minmax(340px, 1.15fr);
+  gap: 1.15rem;
+  align-items: start;
+}
+
+.wb-matrix-cell-btn {
+  width: 100%;
+  height: 100%;
+  min-height: 2.5rem;
+  border: 0;
+  border-radius: 0.3rem;
+  font-weight: 800;
+  font-size: 0.9rem;
+  cursor: pointer;
+  box-shadow: none;
+}
+
+.wb-matrix-cell-btn:hover:not(:disabled) {
+  filter: brightness(1.06);
+  transform: scale(1.03);
+}
+
+.wb-matrix-cell-btn--selected {
+  outline: 2.5px solid var(--text-primary);
+  outline-offset: 1px;
+}
+
+/* Filter Toolbar for Risk List & Traceability */
+.wb-filter-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+}
+
+.wb-search-input {
+  min-width: 220px;
+  padding: 0.44rem 0.75rem;
+  border: 1px solid var(--border-strong);
+  border-radius: 0.5rem;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-size: 0.84rem;
+}
+
+.wb-search-input:focus {
+  outline: none;
+  border-color: var(--border-accent);
+}
+
+/* Collapsible Risk Vector Card */
+.wb-risk-item {
+  border: 1px solid var(--border-subtle);
+  border-left: 4px solid var(--brand-primary);
+  border-radius: 0.7rem;
+  background: var(--bg-surface);
+  overflow: hidden;
+  transition: border-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.wb-risk-item--ai {
+  border-left-color: #9333ea;
+}
+
+.wb-risk-item__summary {
+  width: 100%;
+  padding: 0.85rem 1.05rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.85rem;
+  background: transparent;
+  color: var(--text-primary);
+  border: 0;
+  text-align: left;
+  cursor: pointer;
+  box-shadow: none;
+}
+
+.wb-risk-item__summary:hover:not(:disabled) {
+  background: var(--bg-surface-hover);
+  transform: none;
+  box-shadow: none;
+}
+
+.wb-risk-item__left {
+  display: grid;
+  gap: 0.25rem;
+  min-width: 0;
+}
+
+.wb-risk-item__title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.wb-risk-item__title-row h4 {
+  margin: 0;
+  font-size: 0.95rem;
+  color: var(--text-primary);
+}
+
+.wb-risk-item__meta {
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+
+.wb-risk-item__right {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  flex-shrink: 0;
+}
+
+.wb-risk-item__body {
+  padding: 0.9rem 1.05rem 1.05rem;
+  border-top: 1px solid var(--border-subtle);
+  background: var(--bg-elevated);
+  display: grid;
+  gap: 0.6rem;
+  font-size: 0.88rem;
+  color: var(--text-secondary);
+}
+
+.wb-risk-item__body p,
+.wb-risk-item__body ul {
+  margin: 0;
+}
+
+/* Sticky Traceability Table */
+.wb-table-wrap {
+  max-height: calc(100vh - 210px);
+  overflow: auto;
+  border: 1px solid var(--border-subtle);
+  border-radius: 0.65rem;
+}
+
+.wb-trace-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.84rem;
+}
+
+.wb-trace-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  padding: 0.7rem 0.8rem;
+  background: var(--bg-elevated);
+  border-bottom: 1px solid var(--border-strong);
+  color: var(--text-primary);
+  text-align: left;
+  font-weight: 700;
+}
+
+.wb-trace-table tbody td {
+  padding: 0.7rem 0.8rem;
+  border-bottom: 1px solid var(--border-subtle);
+  vertical-align: top;
+  color: var(--text-secondary);
+}
+
+.wb-trace-table tbody tr:hover {
+  background: var(--bg-surface-hover);
+}
+
+@media (max-width: 1100px) {
+  .wb-kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .wb-overview-split {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 600px) {
+  .wb-kpi-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* ==========================================================================
+   Interactive Score Ledger & Custom Blueprint Studio
+   ========================================================================== */
+
+.wb-env-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 0.9rem;
+}
+
+.wb-env-box {
+  display: grid;
+  gap: 0.5rem;
+  padding: 0.85rem 1rem;
+  border: 1px solid var(--border-subtle);
+  border-radius: 0.65rem;
+  background: var(--bg-elevated);
+}
+
+.wb-env-box__title {
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.wb-env-options {
+  display: grid;
+  gap: 0.35rem;
+}
+
+.wb-env-opt {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.48rem 0.7rem;
+  border: 1.5px solid var(--border-subtle);
+  border-radius: 0.5rem;
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  font-size: 0.82rem;
+  font-weight: 600;
+  text-align: left;
+  box-shadow: none;
+}
+
+.wb-env-opt:hover:not(:disabled) {
+  border-color: var(--border-accent);
+  color: var(--text-primary);
+  transform: none;
+}
+
+.wb-env-opt--active {
+  border-color: var(--border-accent);
+  background: var(--brand-subtle);
+  color: var(--brand-text);
+}
+
+.wb-env-opt code {
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+
+/* Flat Interactive Score Ledger Table */
+.wb-ledger-wrap {
+  overflow-x: auto;
+  border: 1px solid var(--border-subtle);
+  border-radius: 0.65rem;
+}
+
+.wb-ledger-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.83rem;
+}
+
+.wb-ledger-table thead th {
+  padding: 0.65rem 0.8rem;
+  background: var(--bg-elevated);
+  border-bottom: 1px solid var(--border-strong);
+  color: var(--text-secondary);
+  font-size: 0.74rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.wb-ledger-table tbody td {
+  padding: 0.62rem 0.8rem;
+  border-bottom: 1px solid var(--border-subtle);
+  vertical-align: middle;
+  color: var(--text-secondary);
+}
+
+.wb-ledger-table tbody tr {
+  transition: background-color 0.14s ease;
+}
+
+.wb-ledger-table tbody tr:hover {
+  background: var(--bg-surface-hover);
+}
+
+.wb-ledger-row--highlight {
+  background: var(--brand-subtle) !important;
+}
+
+.wb-ledger-row--dim {
+  opacity: 0.42;
+}
+
+.wb-ledger-mono {
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.wb-custom-chip {
+  border-style: dashed;
+}
+
+.wb-blueprint-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: 0.85rem;
+}
+
+.wb-blueprint-card {
+  display: grid;
+  gap: 0.55rem;
+  padding: 0.95rem 1.05rem;
+  border: 1px solid var(--border-subtle);
+  border-radius: 0.7rem;
+  background: var(--bg-elevated);
+  align-content: space-between;
+}
+
+.wb-blueprint-card--active {
+  border-color: var(--border-accent);
+  background: var(--brand-subtle);
+}

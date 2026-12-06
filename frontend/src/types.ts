@@ -138,6 +138,7 @@ export interface SavedAssessmentCreate {
   answers: QuestionnaireAnswers;
   detection: PatternDetection;
   overall_score: number;
+  mean_score?: number;
   overall_severity: "Low" | "Medium" | "High" | "Critical";
   overall_severity_label: string;
   oversight_note: string;
@@ -168,17 +169,45 @@ export interface UserPreferences {
   mode: AppMode;
 }
 
-export interface DevPatternAssessmentInput {
-  system_name: string;
-  architecture_description: string;
-  scenarios: string[];
-  primary_pattern: Exclude<AgenticPattern, "HUMAN_IN_THE_LOOP">;
-  secondary_patterns: AgenticPattern[];
-  human_oversight: HumanOversight;
-  audience: Audience;
-  resources: Resource[];
-  sensitive_data: SensitiveData[];
-  selected_owasp_scopes: string[];
-  selected_nist_functions: Array<"GOVERN" | "MAP" | "MEASURE" | "MANAGE">;
-  applied_mitigation_weights: number;
+export type CustomBlueprintCategory = "pattern" | "component" | "control";
+
+export type RiskKindType =
+  | "injection"
+  | "action"
+  | "leak"
+  | "integrity"
+  | "control"
+  | "cost";
+
+export interface CustomBlueprintRisk {
+  id: string;
+  title: string;
+  explanation: string;
+  kind: RiskKindType;
+  base_l: number;
+  base_i: number;
+  owasp: string[];
+  nist: string[];
+  mitigation_control_ids: string[];
+  recommendation: string;
+}
+
+export interface CustomBlueprintCreate {
+  code: string;
+  name: string;
+  description: string;
+  category: CustomBlueprintCategory;
+  risks: CustomBlueprintRisk[];
+  discount_weight: number;
+  protected_kinds: RiskKindType[];
+  ai_generated: boolean;
+}
+
+export interface CustomBlueprintRecord extends CustomBlueprintCreate {
+  blueprint_id: string;
+  created_at: string;
+}
+
+export interface CustomBlueprintsListResponse {
+  blueprints: CustomBlueprintRecord[];
 }

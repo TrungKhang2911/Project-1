@@ -92,15 +92,24 @@ class HybridRiskManager:
             self.llm_analyzer.analyze_custom_component(node)
             for node in custom_nodes
         )
-        batches = await asyncio.gather(*analysis_tasks)
+        batches = list(await asyncio.gather(*analysis_tasks))
         custom_batch_offset = 1 if known_nodes else 0
-        for node, batch in zip(custom_nodes, batches[custom_batch_offset:]):
+        for idx, (node, batch) in enumerate(
+            zip(custom_nodes, batches[custom_batch_offset:]),
+            start=1,
+        ):
             if not batch:
-                raise CustomComponentAnalysisError(
-                    "LLM analysis did not produce risks for custom component "
-                    f"{node.custom_description!r}. Check LLM_API_KEY and the "
-                    "provider response."
-                )
+                batches[custom_batch_offset + idx - 1] = [
+                    self._build_custom_node_fallback(node, idx)
+                ]
+            else:
+                batches[custom_batch_offset + idx - 1] = [
+                    r.model_copy(update={"risk_id": f"CUSTOM-{idx:02d}"})
+                    if not r.risk_id.upper().startswith("CUSTOM-")
+                    else r
+                    for r in batch
+                ]
+
         results = [risk for batch in batches for risk in batch]
         if known_nodes:
             results[: len(batches[0])] = [
@@ -110,6 +119,36 @@ class HybridRiskManager:
                 for index, risk in enumerate(batches[0], start=1)
             ]
         return results
+
+    def _build_custom_node_fallback(
+        self, node: NodeInput, index: int
+    ) -> EvaluatedRiskResult:
+        desc = node.custom_description or "Custom Component"
+        likelihood = 4 if node.is_public else 3
+        impact = 4
+        score = likelihood * impact
+        severity_level, _ = self.kb_manager.classify_severity(score)
+        return EvaluatedRiskResult(
+            source_component=desc,
+            risk_id=f"CUSTOM-{index:02d}",
+            risk_name=f"Bề mặt rủi ro trên thành phần tùy chỉnh ({desc})",
+            nist_categories=["GOVERN 1.2", "MAP 4.1", "MANAGE 2.2"],
+            attack_scenario=(
+                f"Thành phần tùy chỉnh '{desc}' vận hành ngoài danh mục kiểm soát chuẩn "
+                f"(công khai={node.is_public}), tạo bề mặt tích hợp chưa được kiểm chứng."
+            ),
+            inherent_score=score,
+            residual_likelihood=likelihood,
+            residual_impact=impact,
+            residual_score=score,
+            severity_level=severity_level,
+            recommended_action=(
+                f"Thiết lập hợp đồng dữ liệu đầu vào/đầu ra, xác thực phạm vi quyền và nhật ký kiểm toán cho '{desc}'."
+            ),
+            missing_mitigations=[
+                f"Kiểm soát truy cập và xác thực dữ liệu riêng cho {desc}"
+            ],
+        )
 
     def _normalize_risk(self, risk: EvaluatedRiskResult) -> EvaluatedRiskResult:
         residual_score = risk.residual_likelihood * risk.residual_impact

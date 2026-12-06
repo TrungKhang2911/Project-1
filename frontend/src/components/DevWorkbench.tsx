@@ -1,38 +1,22 @@
 import { useState } from "react";
 
 import {
-  buildRiskReport,
+  formatScore,
   localizePatternInfo,
   PATTERN_DISPLAY_INFO,
-  severityFor,
   TECHNICAL_CONTROLS,
   type ReportedRisk,
-  type RiskReport as RiskReportData,
-  type Severity,
 } from "../agentic/riskMap";
-import { ArchitectureInput } from "./ArchitectureInput";
-import { isAiGeneratedRisk, RiskDashboard } from "./RiskDashboard";
-import { ScoringFlowBuilder } from "./ScoringFlowBuilder";
+import { UNIFIED_SEVERITY_COLORS } from "../agentic/severityPalette";
+import { useAssessment } from "../context/AssessmentContext";
 import type {
   AgenticPattern,
-  ArchitectureNode,
-  AssessmentRequest,
   AssessmentResponse,
-  Audience,
-  EvaluatedRiskResult,
-  HumanOversight,
-  Language,
-  PatternDetection,
-  QuestionnaireAnswers,
   Resource,
   SensitiveData,
 } from "../types";
-
-interface DevWorkbenchProps {
-  apiBaseUrl: string;
-  language: Language;
-  onReportGenerated: (report: RiskReportData) => Promise<void>;
-}
+import { CustomBlueprintStudio } from "./CustomBlueprintStudio";
+import { RiskDashboard } from "./RiskDashboard";
 
 const PRIMARY_PATTERNS: Array<Exclude<AgenticPattern, "HUMAN_IN_THE_LOOP">> = [
   "SINGLE_AGENT",
@@ -44,13 +28,6 @@ const PRIMARY_PATTERNS: Array<Exclude<AgenticPattern, "HUMAN_IN_THE_LOOP">> = [
   "SWARM",
 ];
 
-const SEVERITY_COLORS: Record<Severity, string> = {
-  Low: "#15803d",
-  Medium: "#b45309",
-  High: "#c2410c",
-  Critical: "#b91c1c",
-};
-
 function buildMatrixFromRisks(risks: ReportedRisk[]): number[][] {
   const matrix = Array.from({ length: 5 }, () => [0, 0, 0, 0, 0]);
   for (const risk of risks) {
@@ -59,254 +36,75 @@ function buildMatrixFromRisks(risks: ReportedRisk[]): number[][] {
   return matrix;
 }
 
-function buildMatrixFromEvaluated(results: EvaluatedRiskResult[]): number[][] {
-  const matrix = Array.from({ length: 5 }, () => [0, 0, 0, 0, 0]);
-  for (const r of results) {
-    const l = Math.min(5, Math.max(1, r.residual_likelihood));
-    const i = Math.min(5, Math.max(1, r.residual_impact));
-    matrix[l - 1][i - 1] += 1;
-  }
-  return matrix;
+function downloadTextFile(filename: string, content: string, mime: string): void {
+  const blob = new Blob([content], { type: `${mime};charset=utf-8` });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
 }
 
-function synthesizeNodeAiRisks(
-  nodes: ArchitectureNode[],
-  language: Language,
-): EvaluatedRiskResult[] {
-  const isEn = language === "en";
-  const synthesized: EvaluatedRiskResult[] = [];
-  const nodeTypes = nodes.map((n) => n.node_type);
-  const hasPublic = nodes.some((n) => n.is_public);
-  const totalControls = nodes.reduce((sum, n) => sum + n.controls.length, 0);
-
-  const baseL1 = hasPublic ? 4 : 3;
-  const resL1 = Math.max(1, baseL1 - (totalControls >= 3 ? 2 : totalControls >= 1 ? 1 : 0));
-  const resI1 = 4;
-  const score1 = resL1 * resI1;
-
-  synthesized.push({
-    source_component: nodeTypes.join(" → ") || "Architecture Pipeline",
-    risk_id: "AI-01",
-    risk_name: isEn
-      ? "Cross-Component Trust Boundary Escalation"
-      : "Leo thang đặc quyền qua ranh giới tin cậy liên thành phần",
-    nist_categories: ["MAP 5.1", "MEASURE 2.7", "MANAGE 2.4"],
-    attack_scenario: isEn
-      ? `Chained data flow across [${nodeTypes.join(", ")}] allows adversarial payloads ingested at upstream nodes to propagate across internal component boundaries without re-verification.`
-      : `Luồng dữ liệu nối tiếp qua các thành phần [${nodeTypes.join(", ")}] cho phép dữ liệu đầu vào bị thao túng ở tầng trước lan truyền qua ranh giới nội bộ mà không được xác thực lại.`,
-    inherent_score: baseL1 * resI1,
-    residual_likelihood: resL1,
-    residual_impact: resI1,
-    residual_score: score1,
-    severity_level: severityFor(score1),
-    recommended_action: isEn
-      ? "Enforce schema validation and cryptographic token scoping at every inter-component boundary."
-      : "Áp dụng kiểm tra định dạng dữ liệu và xác thực phạm vi quyền tại mọi điểm giao tiếp giữa các thành phần.",
-    missing_mitigations:
-      totalControls >= 2
-        ? []
-        : [
-            isEn
-              ? "Inter-component payload sanitization & schema enforcement"
-              : "Làm sạch dữ liệu trung gian và kiểm tra định dạng liên thành phần",
-          ],
-  });
-
-  const baseL2 = 3;
-  const resL2 = Math.max(1, baseL2 - (totalControls >= 2 ? 1 : 0));
-  const resI2 = hasPublic ? 4 : 3;
-  const score2 = resL2 * resI2;
-
-  synthesized.push({
-    source_component: nodeTypes.join(" + ") || "Composite System",
-    risk_id: "AI-02",
-    risk_name: isEn
-      ? "Context State Leakage & Unverified Output Chaining"
-      : "Rò rỉ trạng thái ngữ cảnh và chuỗi đầu ra chưa kiểm chứng",
-    nist_categories: ["MAP 2.3", "MEASURE 2.10", "MANAGE 2.1"],
-    attack_scenario: isEn
-      ? `Shared execution context across ${nodes.length} component node(s) risks exposing intermediate state or sensitive telemetry when public exposure is ${hasPublic ? "enabled" : "internal"}.`
-      : `Ngữ cảnh thực thi dùng chung giữa ${nodes.length} thành phần có nguy cơ làm lộ dữ liệu trung gian khi trạng thái truy cập là ${hasPublic ? "công khai" : "nội bộ"}.`,
-    inherent_score: baseL2 * resI2,
-    residual_likelihood: resL2,
-    residual_impact: resI2,
-    residual_score: score2,
-    severity_level: severityFor(score2),
-    recommended_action: isEn
-      ? "Isolate per-session context buffers and apply output redaction filters before returning responses."
-      : "Cô lập bộ đệm ngữ cảnh theo từng phiên và áp dụng bộ lọc che dấu dữ liệu nhạy cảm ở đầu ra.",
-    missing_mitigations:
-      totalControls >= 3
-        ? []
-        : [
-            isEn
-              ? "Per-session ephemeral context isolation"
-              : "Cô lập bộ nhớ ngữ cảnh tạm thời theo phiên",
-          ],
-  });
-
-  const customNodes = nodes.filter((n) => n.node_type.toLowerCase() === "other");
-  customNodes.forEach((cNode, idx) => {
-    const desc = cNode.custom_description || "Custom Component";
-    const cL = cNode.is_public ? 4 : 3;
-    const cI = 4;
-    const cScore = cL * cI;
-    synthesized.push({
-      source_component: desc,
-      risk_id: `CUSTOM-0${idx + 1}`,
-      risk_name: isEn
-        ? `Custom Component Security Exposure (${desc})`
-        : `Rủi ro bảo mật trên thành phần tùy chỉnh (${desc})`,
-      nist_categories: ["GOVERN 1.2", "MAP 4.1", "MANAGE 2.2"],
-      attack_scenario: isEn
-        ? `Custom component (${desc}) operates without standardized baseline controls, creating an unmonitored integration surface.`
-        : `Thành phần tùy chỉnh (${desc}) vận hành ngoài danh mục kiểm soát mặc định, tạo bề mặt tích hợp chưa được giám sát chặt.`,
-      inherent_score: cScore,
-      residual_likelihood: cL,
-      residual_impact: cI,
-      residual_score: cScore,
-      severity_level: severityFor(cScore),
-      recommended_action: isEn
-        ? `Define explicit input/output contracts, authentication, and rate limits for ${desc}.`
-        : `Thiết lập chuẩn xác thực, kiểm tra đầu vào/đầu ra và giới hạn tần suất cho ${desc}.`,
-      missing_mitigations: [
-        isEn
-          ? `Dedicated access control and audit logging for ${desc}`
-          : `Kiểm soát truy cập và nhật ký kiểm toán riêng cho ${desc}`,
-      ],
-    });
-  });
-
-  return synthesized;
-}
-
-function createSyntheticReportState(
-  systemName: string,
-  archNotes: string,
-  primaryPattern: Exclude<AgenticPattern, "HUMAN_IN_THE_LOOP">,
-  secondaryPatterns: AgenticPattern[],
-  oversight: HumanOversight,
-  audience: Audience,
-  resources: Resource[],
-  sensitiveData: SensitiveData[],
-  activeControls: string[],
-  language: Language,
-): { detection: PatternDetection; answers: QuestionnaireAnswers } {
-  const patternsSet = new Set<AgenticPattern>([primaryPattern, ...secondaryPatterns]);
-  if (oversight !== "none") {
-    patternsSet.add("HUMAN_IN_THE_LOOP");
-  } else {
-    patternsSet.delete("HUMAN_IN_THE_LOOP");
-  }
-  const orderedPatterns = [...patternsSet];
-
-  const syntheticAnswers: QuestionnaireAnswers = {
-    system_name: systemName.trim() || "Agentic AI System",
-    purpose: "task_automation",
-    purpose_details: `${archNotes.trim()} | Controls: [${activeControls.join(", ") || "NONE"}]`,
-    scenarios: [
-      `Primary: ${primaryPattern}; Composite: [${orderedPatterns.join(", ")}]`,
-      `Oversight: ${oversight}; Exposure: ${audience}; Controls: ${activeControls.length}`,
-    ],
-    collaboration:
-      primaryPattern === "SEQUENTIAL"
-        ? "pipeline"
-        : primaryPattern === "PARALLEL"
-          ? "parallel"
-          : primaryPattern === "COORDINATOR" || primaryPattern === "HIERARCHICAL"
-            ? "manager"
-            : primaryPattern === "SWARM"
-              ? "team_chat"
-              : "alone",
-    autonomy:
-      oversight === "full"
-        ? "approval_required"
-        : oversight === "partial"
-          ? "partial_auto"
-          : "full_auto",
-    resources,
+export function DevWorkbench(): JSX.Element {
+  const {
+    preferences,
+    activeNav,
+    setActiveNav,
+    systemName,
+    setSystemName,
+    archNotes,
+    setArchNotes,
+    primaryPattern,
+    setPrimaryPattern,
+    secondaryPatterns,
+    setSecondaryPatterns,
+    oversight,
+    setOversight,
     audience,
-    sensitive_data: sensitiveData,
-  };
-
-  const pInfo = localizePatternInfo(PATTERN_DISPLAY_INFO[primaryPattern], language);
-  const detection: PatternDetection = {
-    primary_pattern: primaryPattern,
-    patterns: orderedPatterns,
-    rule_patterns: orderedPatterns,
-    llm_added_patterns: [],
-    ai_insights: [],
-    human_oversight: oversight,
-    is_multi_agent: ["SEQUENTIAL", "PARALLEL", "COORDINATOR", "HIERARCHICAL", "SWARM"].includes(
-      primaryPattern,
-    ),
-    confidence: 0.9,
-    rationale: `Primary=${primaryPattern}, composite=[${orderedPatterns.join(", ")}], oversight=${oversight}, exposure=${audience}, controls=[${activeControls.join(", ")}].`,
-    plain_summary: `${pInfo.friendlyName} (${pInfo.googleCloudName}).`,
-    source: "rules",
-  };
-
-  return { detection, answers: syntheticAnswers };
-}
-
-export function DevWorkbench({
-  apiBaseUrl,
-  language,
-  onReportGenerated,
-}: DevWorkbenchProps): JSX.Element {
-  const isEn = language === "en";
-  const [subTab, setSubTab] = useState<"pattern" | "nodes" | "graph">("pattern");
-  const [systemName, setSystemName] = useState("Multi-Agent Enterprise Assistant");
-  const [archNotes, setArchNotes] = useState(
-    "Coordinator agent decomposes user requests and delegates to SQL/RAG and Email tool sub-agents.",
-  );
-  const [primaryPattern, setPrimaryPattern] =
-    useState<Exclude<AgenticPattern, "HUMAN_IN_THE_LOOP">>("COORDINATOR");
-  const [secondaryPatterns, setSecondaryPatterns] = useState<AgenticPattern[]>([
-    "REACT",
-    "HUMAN_IN_THE_LOOP",
-  ]);
-  const [oversight, setOversight] = useState<HumanOversight>("partial");
-  const [audience, setAudience] = useState<Audience>("public");
-  const [resources, setResources] = useState<Resource[]>([
-    "internal_docs",
-    "external_tools",
-    "company_data",
-  ]);
-  const [sensitiveData, setSensitiveData] = useState<SensitiveData[]>([
-    "personal",
-    "confidential",
-  ]);
-  const [activeControls, setActiveControls] = useState<string[]>([
-    "CTRL_SYS_PROMPT_SEP",
-    "CTRL_GUARDRAILS",
-  ]);
-
-  const [rawAcademicReport, setRawAcademicReport] = useState<RiskReportData>(() => {
-    const initial = createSyntheticReportState(
-      "Multi-Agent Enterprise Assistant",
-      "Coordinator agent decomposes user requests and delegates to SQL/RAG and Email tool sub-agents.",
-      "COORDINATOR",
-      ["REACT", "HUMAN_IN_THE_LOOP"],
-      "partial",
-      "public",
-      ["internal_docs", "external_tools", "company_data"],
-      ["personal", "confidential"],
-      ["CTRL_SYS_PROMPT_SEP", "CTRL_GUARDRAILS"],
-      language,
-    );
-    return buildRiskReport(initial.detection, initial.answers, ["CTRL_SYS_PROMPT_SEP", "CTRL_GUARDRAILS"], language);
-  });
-
-  const [nodeAssessment, setNodeAssessment] = useState<AssessmentResponse | null>(null);
-  const [lastSubmittedNodes, setLastSubmittedNodes] = useState<ArchitectureNode[]>([]);
-
-  const academicReport = buildRiskReport(
-    rawAcademicReport.detection,
-    rawAcademicReport.answers,
+    setAudience,
+    resources,
+    setResources,
+    sensitiveData,
+    setSensitiveData,
     activeControls,
-    language,
-  );
+    setActiveControls,
+    customBlueprints,
+    activeBlueprintIds,
+    setActiveBlueprintIds,
+    report: academicReport,
+    matrixCellFilter,
+    setMatrixCellFilter,
+  } = useAssessment();
+
+  const language = preferences.language;
+  const isEn = language === "en";
+
+  const [configSubTab, setConfigSubTab] = useState<"blocks" | "env" | "controls">("blocks");
+  const [controlSearch, setControlSearch] = useState("");
+  const [traceFilter, setTraceFilter] = useState("");
+  const [hoveredFilter, setHoveredFilter] = useState<
+    | { kind: "source"; token: string }
+    | { kind: "control"; controlId: string; protectedKinds?: string[] }
+    | null
+  >(null);
+
+  const builtInControls = Object.values(TECHNICAL_CONTROLS);
+  const customPatternBlocks = customBlueprints.filter((b) => b.category !== "control");
+  const customControlBlocks = customBlueprints.filter((b) => b.category === "control");
+  const totalControlsCount = builtInControls.length + customControlBlocks.length;
+
+  const totalSelectedWeight = activeControls.reduce((sum, id) => {
+    const builtInW = TECHNICAL_CONTROLS[id]?.weight;
+    if (builtInW !== undefined) return sum + builtInW;
+    const customCtrl = customControlBlocks.find((c) => c.code === id);
+    return sum + (customCtrl?.discount_weight ?? 0);
+  }, 0);
+  const cappedSelectedWeight = Math.min(0.8, totalSelectedWeight);
+  const controlCoveragePct =
+    totalControlsCount > 0
+      ? Math.round((activeControls.length / totalControlsCount) * 100)
+      : 0;
 
   function toggleArrayItem<T extends string>(
     list: T[],
@@ -316,98 +114,12 @@ export function DevWorkbench({
     setter(list.includes(value) ? list.filter((item) => item !== value) : [...list, value]);
   }
 
-  async function runAcademicEvaluation(event: React.FormEvent): Promise<void> {
-    event.preventDefault();
-    const baseState = createSyntheticReportState(
-      systemName,
-      archNotes,
-      primaryPattern,
-      secondaryPatterns,
-      oversight,
-      audience,
-      resources,
-      sensitiveData,
-      activeControls,
-      language,
-    );
-    let { detection } = baseState;
-    const { answers: syntheticAnswers } = baseState;
-    const orderedPatterns = detection.patterns;
-
-    try {
-      const response = await fetch(`${apiBaseUrl}/api/v1/agentic/classify`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(syntheticAnswers),
-      });
-      if (response.ok) {
-        const body = (await response.json()) as { detection: PatternDetection };
-        const mergedPatterns = [
-          ...new Set<AgenticPattern>([...orderedPatterns, ...body.detection.patterns]),
-        ];
-        const llmAdded = mergedPatterns.filter((p) => !orderedPatterns.includes(p));
-        detection = {
-          ...detection,
-          patterns: mergedPatterns,
-          rule_patterns: orderedPatterns,
-          llm_added_patterns: llmAdded,
-          ai_insights: body.detection.ai_insights ?? [],
-          rationale: body.detection.rationale || detection.rationale,
-          plain_summary: body.detection.plain_summary || detection.plain_summary,
-          confidence: body.detection.confidence,
-          source: body.detection.source,
-        };
-      }
-    } catch {
-      // Keep deterministic Dev Mode detection when backend is offline
-    }
-
-    const finalReport = buildRiskReport(detection, syntheticAnswers, activeControls, language);
-    setRawAcademicReport(finalReport);
-    await onReportGenerated(finalReport);
+  /* ========================================================================
+     VIEW: CUSTOM BLUEPRINTS STUDIO
+     ======================================================================== */
+  if (activeNav === "blueprints") {
+    return <CustomBlueprintStudio />;
   }
-
-  async function submitNodeAssessment(request: AssessmentRequest): Promise<void> {
-    setLastSubmittedNodes(request.architecture);
-    try {
-      const response = await fetch(`${apiBaseUrl}/api/v1/assess`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(request),
-      });
-      if (response.ok) {
-        const result = (await response.json()) as AssessmentResponse;
-        const hasAiRisks = result.results.some((r) => isAiGeneratedRisk(r));
-        if (!hasAiRisks) {
-          const fallbackAiRisks = synthesizeNodeAiRisks(request.architecture, language);
-          const mergedResults = [...result.results, ...fallbackAiRisks];
-          const maxScore = Math.max(...mergedResults.map((r) => r.residual_score), 1);
-          setNodeAssessment({
-            results: mergedResults,
-            overall_risk_score: maxScore,
-            overall_severity: severityFor(maxScore),
-            risk_matrix_summary: buildMatrixFromEvaluated(mergedResults),
-          });
-        } else {
-          setNodeAssessment(result);
-        }
-        return;
-      }
-    } catch {
-      // Fall through to synthesized node + AI assessment
-    }
-
-    const fallbackAiRisks = synthesizeNodeAiRisks(request.architecture, language);
-    const maxScore = Math.max(...fallbackAiRisks.map((r) => r.residual_score), 1);
-    setNodeAssessment({
-      results: fallbackAiRisks,
-      overall_risk_score: maxScore,
-      overall_severity: severityFor(maxScore),
-      risk_matrix_summary: buildMatrixFromEvaluated(fallbackAiRisks),
-    });
-  }
-
-  const allControls = Object.values(TECHNICAL_CONTROLS);
 
   const derivedOwaspStandards = [
     ...new Set(academicReport.risks.flatMap((r) => r.technical.owasp)),
@@ -415,107 +127,120 @@ export function DevWorkbench({
   const derivedNistSubcategories = [
     ...new Set(academicReport.risks.flatMap((r) => r.technical.nist)),
   ];
+  const aiRiskCount = academicReport.risks.filter((r) => r.id.startsWith("AI-")).length;
 
-  const nodeAiRisks = nodeAssessment
-    ? nodeAssessment.results.filter((r) => isAiGeneratedRisk(r))
-    : [];
+  const dashboardAssessment: AssessmentResponse = {
+    results: academicReport.risks.map((r) => ({
+      source_component: r.technical.triggeredBy.join(", "),
+      risk_id: r.id,
+      risk_name: isEn ? r.technical.name : `${r.title} (${r.technical.name})`,
+      nist_categories: r.technical.nist,
+      attack_scenario: `${r.explanation} [OWASP: ${r.technical.owasp.join(", ")}]`,
+      inherent_score: r.technical.baseScore,
+      residual_likelihood: r.likelihood,
+      residual_impact: r.impact,
+      residual_score: r.score,
+      severity_level: r.severity,
+      recommended_action: r.recommendations[0] ?? "",
+      missing_mitigations: r.technical.missingControlIds.map(
+        (cid) =>
+          `[${cid}] ${TECHNICAL_CONTROLS[cid]?.name ?? cid} (-${((TECHNICAL_CONTROLS[cid]?.weight ?? 0) * 100).toFixed(0)}%)`,
+      ),
+    })),
+    overall_risk_score: academicReport.overallScore,
+    overall_severity: academicReport.overallSeverity,
+    risk_matrix_summary: buildMatrixFromRisks(academicReport.risks),
+  };
 
-  return (
-    <div className="dev-workbench">
-      <div className="dev-workbench__tabs" role="tablist">
-        <button
-          type="button"
-          role="tab"
-          aria-selected={subTab === "pattern"}
-          className={`seg-btn${subTab === "pattern" ? " seg-btn--active" : ""}`}
-          onClick={() => setSubTab("pattern")}
-        >
-          01 · {isEn ? "Agentic Pattern & Controls" : "Kiến trúc Agentic & Kiểm soát"}
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={subTab === "nodes"}
-          className={`seg-btn${subTab === "nodes" ? " seg-btn--active" : ""}`}
-          onClick={() => setSubTab("nodes")}
-        >
-          02 · {isEn ? "Component Node Evaluation" : "Đánh giá theo thành phần (Node)"}
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={subTab === "graph"}
-          className={`seg-btn${subTab === "graph" ? " seg-btn--active" : ""}`}
-          onClick={() => setSubTab("graph")}
-        >
-          03 · {isEn ? "Interactive Scoring Graph" : "Đồ thị Luồng Tính điểm"}
-        </button>
-      </div>
+  /* Data Sensitivity Tier helper for clean 3-level Environment choice */
+  const dataTier: "none" | "pii" | "critical" =
+    sensitiveData.includes("financial") || sensitiveData.includes("confidential")
+      ? "critical"
+      : sensitiveData.includes("personal")
+        ? "pii"
+        : "none";
 
-      {subTab === "graph" ? (
-        <ScoringFlowBuilder apiBaseUrl={apiBaseUrl} language={language} />
-      ) : subTab === "nodes" ? (
-        <div className="app-layout">
-          <ArchitectureInput
-            apiBaseUrl={apiBaseUrl}
-            language={language}
-            onAssess={submitNodeAssessment}
-          />
-          <div>
-            {nodeAssessment && (
-              <section
-                className="report__ai-box ai-surface"
-                style={{ marginBottom: "1rem" }}
-                aria-label={isEn ? "AI Executive Overview" : "Đánh giá tổng quan từ AI"}
-              >
-                <div className="report__section-top">
-                  <div>
-                    <span className="report__pattern-eyebrow">
-                      {isEn ? "AI EXECUTIVE OVERVIEW" : "TỔNG QUAN TỪ AI"}
-                    </span>
-                    <h3>
-                      {isEn
-                        ? "✦ AI Cross-Component Overview"
-                        : "✦ Đánh giá tổng quan liên thành phần từ AI"}
-                    </h3>
-                  </div>
-                  <span className="source-badge source-badge--ai">
-                    <span className="source-badge__icon" aria-hidden="true">
-                      ✦
-                    </span>
-                    <span>
-                      {isEn
-                        ? `${nodeAiRisks.length} AI Findings`
-                        : `${nodeAiRisks.length} phát hiện từ AI`}
-                    </span>
-                  </span>
-                </div>
-                <p className="ai-highlight-text">
-                  {isEn
-                    ? `Evaluated ${lastSubmittedNodes.length} architecture component(s) (${lastSubmittedNodes.map((n) => n.node_type).join(" → ")}). AI analysis identified ${nodeAiRisks.length} cross-component and custom-node risk vector(s); select the AI Analysis tab below for full details.`
-                    : `Đã phân tích ${lastSubmittedNodes.length} thành phần kiến trúc (${lastSubmittedNodes.map((n) => n.node_type).join(" → ")}). AI phát hiện ${nodeAiRisks.length} rủi ro liên thành phần và thành phần tùy chỉnh; xem chi tiết tại bộ lọc Phân tích AI bên dưới.`}
-                </p>
-              </section>
-            )}
-            <RiskDashboard assessment={nodeAssessment} language={language} />
+  function selectDataTier(tier: "none" | "pii" | "critical"): void {
+    if (tier === "none") setSensitiveData([]);
+    else if (tier === "pii") setSensitiveData(["personal"]);
+    else setSensitiveData(["personal", "financial", "confidential"] as SensitiveData[]);
+  }
+
+  /* ========================================================================
+     VIEW: CONFIG + INTERACTIVE SCORE LEDGER
+     ======================================================================== */
+  if (activeNav === "config") {
+    const filteredBuiltInControls = builtInControls.filter((c) => {
+      if (!controlSearch.trim()) return true;
+      const q = controlSearch.toLowerCase();
+      return (
+        c.id.toLowerCase().includes(q) ||
+        c.name.toLowerCase().includes(q) ||
+        c.description.toLowerCase().includes(q) ||
+        c.descriptionEn.toLowerCase().includes(q)
+      );
+    });
+
+    const filteredCustomControls = customControlBlocks.filter((c) => {
+      if (!controlSearch.trim()) return true;
+      const q = controlSearch.toLowerCase();
+      return (
+        c.code.toLowerCase().includes(q) ||
+        c.name.toLowerCase().includes(q) ||
+        c.description.toLowerCase().includes(q)
+      );
+    });
+
+    const env = academicReport.environment;
+
+    return (
+      <div className="wb-stack">
+        {/* Top Sub-Tabs + Quick "+ Define New Structure" Action */}
+        <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: "0.75rem" }}>
+          <div className="wb-seg-tabs" role="tablist">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={configSubTab === "blocks"}
+              className={`wb-seg-tab${configSubTab === "blocks" ? " wb-seg-tab--active" : ""}`}
+              onClick={() => setConfigSubTab("blocks")}
+            >
+              A · {isEn ? "Architecture Blocks (R₀)" : "Khối Kiến trúc (Điểm gốc R₀)"}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={configSubTab === "env"}
+              className={`wb-seg-tab${configSubTab === "env" ? " wb-seg-tab--active" : ""}`}
+              onClick={() => setConfigSubTab("env")}
+            >
+              B · {isEn ? "Environment (ΔL, ΔI)" : "Môi trường"} (
+              ΔL={env.deltaL >= 0 ? `+${env.deltaL}` : env.deltaL}, ΔI=+{env.deltaI})
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={configSubTab === "controls"}
+              className={`wb-seg-tab${configSubTab === "controls" ? " wb-seg-tab--active" : ""}`}
+              onClick={() => setConfigSubTab("controls")}
+            >
+              C · {isEn ? "Security Controls (-W%)" : "Kiểm soát Bảo mật"} ({activeControls.length}/
+              {totalControlsCount})
+            </button>
           </div>
-        </div>
-      ) : (
-        <div className="dev-workbench__grid">
-          <form className="wizard dev-form" onSubmit={(e) => void runAcademicEvaluation(e)}>
-            <header className="dev-form__header">
-              <h2>
-                {isEn
-                  ? "Architecture & Security Controls"
-                  : "Cấu hình kiến trúc và kiểm soát kỹ thuật"}
-              </h2>
-              <p className="wizard__helper">
-                {isEn
-                  ? "Select design patterns, data access scopes, and deployed controls to compute residual risk mapped to OWASP and NIST."
-                  : "Chọn mẫu kiến trúc, phạm vi truy cập dữ liệu và các biện pháp kiểm soát đã triển khai để tính điểm rủi ro theo chuẩn OWASP và NIST."}
-              </p>
-            </header>
 
+          <button
+            type="button"
+            className="button-secondary"
+            onClick={() => setActiveNav("blueprints")}
+          >
+            🧩 + {isEn ? "Define New Custom Structure" : "Định nghĩa cấu trúc mới"}
+          </button>
+        </div>
+
+        {/* TAB A: ARCHITECTURE BLOCKS */}
+        {configSubTab === "blocks" && (
+          <section className="wb-card">
             <div className="dev-form__two-col">
               <label>
                 <span>{isEn ? "System Name" : "Tên hệ thống"}</span>
@@ -529,7 +254,7 @@ export function DevWorkbench({
               </label>
 
               <label>
-                <span>{isEn ? "Primary Pattern" : "Mẫu kiến trúc chính"}</span>
+                <span>{isEn ? "Primary Agent Pattern" : "Mẫu điều phối chính"}</span>
                 <select
                   value={primaryPattern}
                   onChange={(e) =>
@@ -550,19 +275,24 @@ export function DevWorkbench({
             <label>
               <span>
                 {isEn
-                  ? "Architecture & Trust Boundaries"
-                  : "Mô tả kiến trúc và ranh giới tin cậy"}
+                  ? "System Notes (Optional context for AI)"
+                  : "Mô tả ngắn hệ thống (Tùy chọn cho phân tích AI)"}
               </span>
-              <textarea
-                rows={3}
+              <input
+                type="text"
+                className="wizard__text-input"
                 value={archNotes}
                 onChange={(e) => setArchNotes(e.target.value)}
               />
             </label>
 
-            <fieldset className="dev-fieldset">
-              <legend>{isEn ? "Composite Patterns" : "Mẫu kiến trúc kết hợp"}</legend>
-              <div className="dev-check-grid">
+            <div>
+              <div style={{ fontWeight: 600, fontSize: "0.84rem", marginBottom: "0.45rem", color: "var(--text-secondary)" }}>
+                {isEn
+                  ? "Composite Agent Patterns (Hover to highlight rows below · Click to toggle)"
+                  : "Mẫu Agent kết hợp (Di chuột để soi dòng trong bảng điểm · Nhấp để bật/tắt)"}
+              </div>
+              <div className="wb-chip-grid">
                 {(
                   [
                     "REACT",
@@ -571,277 +301,585 @@ export function DevWorkbench({
                     "COORDINATOR",
                     "HIERARCHICAL",
                     "SWARM",
-                    "HUMAN_IN_THE_LOOP",
                   ] as AgenticPattern[]
                 ).map((pat) => {
                   const info = localizePatternInfo(PATTERN_DISPLAY_INFO[pat], language);
+                  const isPrimary = primaryPattern === pat;
+                  const active = isPrimary || secondaryPatterns.includes(pat);
                   return (
-                    <label key={pat} className="dev-check-item">
-                      <input
-                        type="checkbox"
-                        checked={secondaryPatterns.includes(pat)}
-                        onChange={() =>
-                          toggleArrayItem(secondaryPatterns, pat, setSecondaryPatterns)
-                        }
-                      />
-                      <span>
-                        <code>{pat}</code> — {info.friendlyName}
-                      </span>
-                    </label>
-                  );
-                })}
-              </div>
-            </fieldset>
-
-            <div className="dev-form__two-col">
-              <label>
-                <span>{isEn ? "Human Oversight (HITL)" : "Cơ chế phê duyệt (HITL)"}</span>
-                <select
-                  value={oversight}
-                  onChange={(e) => setOversight(e.target.value as HumanOversight)}
-                >
-                  <option value="none">
-                    {isEn
-                      ? "none — Autonomous execution (ΔL = +1)"
-                      : "none — Tự động hoàn toàn (ΔL = +1)"}
-                  </option>
-                  <option value="partial">
-                    {isEn
-                      ? "partial — Approval on critical actions (ΔL = -1)"
-                      : "partial — Phê duyệt tác vụ quan trọng (ΔL = -1)"}
-                  </option>
-                  <option value="full">
-                    {isEn
-                      ? "full — Mandatory approval per action (ΔL = -2)"
-                      : "full — Phê duyệt mọi tác vụ (ΔL = -2)"}
-                  </option>
-                </select>
-              </label>
-
-              <label>
-                <span>{isEn ? "Network Exposure" : "Phạm vi truy cập"}</span>
-                <select
-                  value={audience}
-                  onChange={(e) => setAudience(e.target.value as Audience)}
-                >
-                  <option value="public">
-                    {isEn
-                      ? "Public — External / untrusted users (ΔL = +1)"
-                      : "Public — Người dùng bên ngoài (ΔL = +1)"}
-                  </option>
-                  <option value="internal">
-                    {isEn
-                      ? "Internal — Authenticated internal network (ΔL = 0)"
-                      : "Internal — Mạng nội bộ xác thực (ΔL = 0)"}
-                  </option>
-                </select>
-              </label>
-            </div>
-
-            <div className="dev-form__two-col">
-              <fieldset className="dev-fieldset">
-                <legend>{isEn ? "Connected Resources" : "Tài nguyên và công cụ kết nối"}</legend>
-                {(
-                  [
-                    [
-                      "internal_docs",
-                      isEn
-                        ? "Internal Document Corpus (RAG / Vector DB)"
-                        : "Kho tài liệu nội bộ (RAG / Vector DB)",
-                    ],
-                    [
-                      "web_search",
-                      isEn ? "Live Web Search" : "Truy vấn Internet",
-                    ],
-                    [
-                      "external_tools",
-                      isEn
-                        ? "External Tools & APIs (MCP / Function Calling)"
-                        : "Gọi công cụ / API bên ngoài",
-                    ],
-                    [
-                      "company_data",
-                      isEn
-                        ? "Enterprise Databases (Read/Write)"
-                        : "Cơ sở dữ liệu nghiệp vụ (Đọc/Ghi)",
-                    ],
-                  ] as Array<[Resource, string]>
-                ).map(([val, label]) => (
-                  <label key={val} className="dev-check-item">
-                    <input
-                      type="checkbox"
-                      checked={resources.includes(val)}
-                      onChange={() => toggleArrayItem(resources, val, setResources)}
-                    />
-                    <span>
-                      <code>{val}</code> — {label}
-                    </span>
-                  </label>
-                ))}
-              </fieldset>
-
-              <fieldset className="dev-fieldset">
-                <legend>{isEn ? "Data Sensitivity" : "Phân loại dữ liệu nhạy cảm"}</legend>
-                {(
-                  [
-                    [
-                      "personal",
-                      isEn
-                        ? "Personal Data / PII (ΔI = +1)"
-                        : "Dữ liệu cá nhân / PII (ΔI = +1)",
-                    ],
-                    [
-                      "financial",
-                      isEn
-                        ? "Financial & Payment Records (ΔI = +1)"
-                        : "Dữ liệu tài chính / Thanh toán (ΔI = +1)",
-                    ],
-                    [
-                      "confidential",
-                      isEn
-                        ? "Confidential IP & Trade Secrets (ΔI = +1)"
-                        : "Tài liệu mật / Bí mật kinh doanh (ΔI = +1)",
-                    ],
-                  ] as Array<[SensitiveData, string]>
-                ).map(([val, label]) => (
-                  <label key={val} className="dev-check-item">
-                    <input
-                      type="checkbox"
-                      checked={sensitiveData.includes(val)}
-                      onChange={() => toggleArrayItem(sensitiveData, val, setSensitiveData)}
-                    />
-                    <span>
-                      <code>{val}</code> — {label}
-                    </span>
-                  </label>
-                ))}
-              </fieldset>
-            </div>
-
-            <fieldset className="dev-fieldset">
-              <legend>
-                {isEn
-                  ? `Technical Security Controls (${activeControls.length}/${allControls.length} active · max 80% discount)`
-                  : `Kiểm soát kỹ thuật đã triển khai (${activeControls.length}/${allControls.length} · giảm tối đa 80%)`}
-              </legend>
-              <div className="dev-controls-grid">
-                {allControls.map((ctrl) => {
-                  const checked = activeControls.includes(ctrl.id);
-                  return (
-                    <label
-                      key={ctrl.id}
-                      className={`dev-control-card${checked ? " dev-control-card--active" : ""}`}
+                    <button
+                      key={pat}
+                      type="button"
+                      className={`wb-pattern-chip${active ? " wb-pattern-chip--active" : ""}`}
+                      disabled={isPrimary}
+                      onMouseEnter={() => setHoveredFilter({ kind: "source", token: pat })}
+                      onMouseLeave={() => setHoveredFilter(null)}
+                      onClick={() =>
+                        toggleArrayItem(secondaryPatterns, pat, setSecondaryPatterns)
+                      }
                     >
-                      <input
-                        type="checkbox"
-                        checked={checked}
-                        onChange={() =>
-                          toggleArrayItem(activeControls, ctrl.id, setActiveControls)
-                        }
-                      />
-                      <div>
-                        <div className="dev-control-card__top">
-                          <code>{ctrl.id}</code>
-                          <span className="pattern-pill">
-                            w = {(ctrl.weight * 100).toFixed(0)}%
-                          </span>
-                        </div>
-                        <strong>{ctrl.name}</strong>
-                        <small>{isEn ? ctrl.descriptionEn : ctrl.description}</small>
-                      </div>
-                    </label>
+                      <span>{active ? "✓" : "+"}</span>
+                      <code>{pat}</code>
+                      <span>{info.friendlyName}</span>
+                    </button>
                   );
                 })}
               </div>
-            </fieldset>
-
-            <div className="wizard__nav">
-              <span className="dev-formula-hint">
-                <code>
-                  L_final = max(1, round(L_ctx × (1 - min(0.80, Σw)))), R = L_final × I_ctx
-                </code>
-              </span>
-              <button type="submit">
-                {isEn ? "Compute Risk & Map Standards →" : "Tính điểm rủi ro & ánh xạ tiêu chuẩn →"}
-              </button>
             </div>
-          </form>
 
-          <section className="report dev-academic-report" aria-live="polite">
-            <header className="report__header">
-              <div>
-                <span className="report__pattern-eyebrow">
-                  OWASP LLM Top 10 (2025) · NIST AI RMF 1.0
-                </span>
-                <h2>{academicReport.answers.system_name}</h2>
+            <div>
+              <div style={{ fontWeight: 600, fontSize: "0.84rem", marginBottom: "0.45rem", color: "var(--text-secondary)" }}>
+                {isEn ? "Connected Resources & Components" : "Thành phần Dữ liệu & Công cụ kết nối"}
               </div>
-              <span
-                className="severity-badge"
-                style={{
-                  backgroundColor: SEVERITY_COLORS[academicReport.overallSeverity],
-                  color: "#fff",
-                }}
-              >
-                {academicReport.overallScore}/25 · {academicReport.overallSeverity}
-              </span>
-            </header>
+              <div className="wb-chip-grid">
+                {(
+                  [
+                    ["internal_docs", isEn ? "RAG / Vector DB" : "Kho tài liệu RAG / Vector DB"],
+                    ["web_search", isEn ? "Live Web Search" : "Truy vấn Internet"],
+                    ["external_tools", isEn ? "External Tools / MCP" : "Công cụ / API ngoài (MCP)"],
+                    ["company_data", isEn ? "Enterprise SQL DB" : "CSDL nghiệp vụ (Đọc/Ghi)"],
+                  ] as Array<[Resource, string]>
+                ).map(([val, label]) => {
+                  const active = resources.includes(val);
+                  return (
+                    <button
+                      key={val}
+                      type="button"
+                      className={`wb-pattern-chip${active ? " wb-pattern-chip--active" : ""}`}
+                      onMouseEnter={() => setHoveredFilter({ kind: "source", token: `res:${val}` })}
+                      onMouseLeave={() => setHoveredFilter(null)}
+                      onClick={() => toggleArrayItem(resources, val, setResources)}
+                    >
+                      <span>{active ? "✓" : "+"}</span>
+                      <code>{val}</code>
+                      <span>{label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
 
-            <div className="dev-academic-meta">
-              <div className="report__section-top">
-                <strong>{isEn ? "Provenance:" : "Nguồn xử lý:"}</strong>
-                <div className="risk-dashboard__badges">
-                  <span className="source-badge source-badge--system">
-                    <span className="source-badge__icon" aria-hidden="true">
-                      ▣
-                    </span>
-                    <span>
-                      {isEn
-                        ? `System Engine (${academicReport.risks.filter((r) => !r.id.startsWith("AI-")).length})`
-                        : `Hệ thống (${academicReport.risks.filter((r) => !r.id.startsWith("AI-")).length})`}
-                    </span>
+            {/* User-Defined Custom Pattern & Component Chips */}
+            <div>
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "0.45rem" }}>
+                <span style={{ fontWeight: 600, fontSize: "0.84rem", color: "var(--text-secondary)" }}>
+                  {isEn
+                    ? `Custom User-Defined Blocks (${customPatternBlocks.length})`
+                    : `Khối Cấu trúc Tự định nghĩa (${customPatternBlocks.length})`}
+                </span>
+              </div>
+              <div className="wb-chip-grid">
+                {customPatternBlocks.map((bp) => {
+                  const active = activeBlueprintIds.includes(bp.blueprint_id);
+                  return (
+                    <button
+                      key={bp.blueprint_id}
+                      type="button"
+                      className={`wb-pattern-chip wb-custom-chip${active ? " wb-pattern-chip--active" : ""}`}
+                      onMouseEnter={() =>
+                        setHoveredFilter({ kind: "source", token: `✦ ${bp.code}` })
+                      }
+                      onMouseLeave={() => setHoveredFilter(null)}
+                      onClick={() =>
+                        toggleArrayItem(
+                          activeBlueprintIds,
+                          bp.blueprint_id,
+                          setActiveBlueprintIds,
+                        )
+                      }
+                    >
+                      <span>{active ? "✓" : "+"}</span>
+                      <code>✦ {bp.code}</code>
+                      <span>{bp.name}</span>
+                    </button>
+                  );
+                })}
+                <button
+                  type="button"
+                  className="wb-pattern-chip wb-custom-chip"
+                  onClick={() => setActiveNav("blueprints")}
+                >
+                  <span>+</span>
+                  <span>
+                    {isEn ? "New Custom Block..." : "Thêm khối mới..."}
                   </span>
-                  <span className="source-badge source-badge--ai">
-                    <span className="source-badge__icon" aria-hidden="true">
-                      ✦
-                    </span>
-                    <span>
-                      {isEn
-                        ? `${academicReport.aiAnalysis.engineLabel} (${academicReport.aiAnalysis.aiRisks.length} AI Risks · ${Math.round(academicReport.aiAnalysis.confidence * 100)}%)`
-                        : `${academicReport.aiAnalysis.engineLabel} (${academicReport.aiAnalysis.aiRisks.length} rủi ro AI · ${Math.round(academicReport.aiAnalysis.confidence * 100)}%)`}
-                    </span>
-                  </span>
+                </button>
+              </div>
+            </div>
+          </section>
+        )}
+
+        {/* TAB B: ORTHOGONAL 3-FACTOR ENVIRONMENT MODIFIERS */}
+        {configSubTab === "env" && (
+          <section className="wb-card">
+            <div className="wb-card__header">
+              <div>
+                <h2 className="wb-card__title">
+                  {isEn
+                    ? "Uniform Environment Shifts (Applied cleanly to all risks)"
+                    : "Hệ số Môi trường Đồng nhất (Cộng thẳng, không chồng chéo)"}
+                </h2>
+                <p className="wb-card__sub">
+                  <code>
+                    L_ctx = clamp(L₀ + ({env.deltaL >= 0 ? `+${env.deltaL}` : env.deltaL}), 1, 5) · I_ctx = clamp(I₀ + (+{env.deltaI}), 1, 5)
+                  </code>
+                </p>
+              </div>
+            </div>
+
+            <div className="wb-env-grid">
+              {/* 1. Exposure */}
+              <div className="wb-env-box">
+                <span className="wb-env-box__title">
+                  1 · {isEn ? "Network Exposure (Shifts L)" : "Phạm vi truy cập (Tác động L)"}
+                </span>
+                <div className="wb-env-options">
+                  <button
+                    type="button"
+                    className={`wb-env-opt${audience === "internal" ? " wb-env-opt--active" : ""}`}
+                    onClick={() => setAudience("internal")}
+                  >
+                    <span>{isEn ? "Internal Authenticated" : "Mạng nội bộ xác thực"}</span>
+                    <code>ΔL = 0</code>
+                  </button>
+                  <button
+                    type="button"
+                    className={`wb-env-opt${audience === "public" ? " wb-env-opt--active" : ""}`}
+                    onClick={() => setAudience("public")}
+                  >
+                    <span>{isEn ? "Public / External Users" : "Mở công khai bên ngoài"}</span>
+                    <code>ΔL = +1</code>
+                  </button>
                 </div>
               </div>
-              <div>
-                <strong>{isEn ? "Primary Pattern:" : "Mẫu chính:"}</strong>{" "}
-                <code>{academicReport.detection.primary_pattern}</code> —{" "}
-                {academicReport.primaryPatternInfo.googleCloudName}
+
+              {/* 2. Autonomy / HITL */}
+              <div className="wb-env-box">
+                <span className="wb-env-box__title">
+                  2 · {isEn ? "Human Oversight / HITL (Shifts L)" : "Mức tự chủ / HITL (Tác động L)"}
+                </span>
+                <div className="wb-env-options">
+                  <button
+                    type="button"
+                    className={`wb-env-opt${oversight === "full" ? " wb-env-opt--active" : ""}`}
+                    onClick={() => setOversight("full")}
+                  >
+                    <span>{isEn ? "Mandatory Full Approval" : "Duyệt thủ công mọi tác vụ"}</span>
+                    <code>ΔL = -1</code>
+                  </button>
+                  <button
+                    type="button"
+                    className={`wb-env-opt${oversight === "partial" ? " wb-env-opt--active" : ""}`}
+                    onClick={() => setOversight("partial")}
+                  >
+                    <span>{isEn ? "Critical Actions Only" : "Chỉ duyệt tác vụ quan trọng"}</span>
+                    <code>ΔL = 0</code>
+                  </button>
+                  <button
+                    type="button"
+                    className={`wb-env-opt${oversight === "none" ? " wb-env-opt--active" : ""}`}
+                    onClick={() => setOversight("none")}
+                  >
+                    <span>{isEn ? "Fully Autonomous" : "Tự động hoàn toàn"}</span>
+                    <code>ΔL = +1</code>
+                  </button>
+                </div>
               </div>
-              <div>
-                <strong>{isEn ? "Composite Patterns:" : "Mẫu kết hợp:"}</strong>{" "}
-                <code>[{academicReport.detection.patterns.join(", ")}]</code>
+
+              {/* 3. Data Sensitivity */}
+              <div className="wb-env-box">
+                <span className="wb-env-box__title">
+                  3 · {isEn ? "Data Sensitivity (Shifts I)" : "Độ nhạy cảm dữ liệu (Tác động I)"}
+                </span>
+                <div className="wb-env-options">
+                  <button
+                    type="button"
+                    className={`wb-env-opt${dataTier === "none" ? " wb-env-opt--active" : ""}`}
+                    onClick={() => selectDataTier("none")}
+                  >
+                    <span>{isEn ? "Standard / Public Data" : "Dữ liệu thông thường"}</span>
+                    <code>ΔI = 0</code>
+                  </button>
+                  <button
+                    type="button"
+                    className={`wb-env-opt${dataTier === "pii" ? " wb-env-opt--active" : ""}`}
+                    onClick={() => selectDataTier("pii")}
+                  >
+                    <span>{isEn ? "Personal / PII Records" : "Dữ liệu cá nhân (PII)"}</span>
+                    <code>ΔI = +1</code>
+                  </button>
+                  <button
+                    type="button"
+                    className={`wb-env-opt${dataTier === "critical" ? " wb-env-opt--active" : ""}`}
+                    onClick={() => selectDataTier("critical")}
+                  >
+                    <span>{isEn ? "Financial / Confidential IP" : "Tài chính / Bí mật trọng yếu"}</span>
+                    <code>ΔI = +2</code>
+                  </button>
+                </div>
               </div>
+            </div>
+          </section>
+        )}
+
+        {/* TAB C: BUILT-IN + CUSTOM SECURITY CONTROLS */}
+        {configSubTab === "controls" && (
+          <section className="wb-card">
+            <div className="wb-card__header">
               <div>
-                <strong>OWASP ({derivedOwaspStandards.length}):</strong>{" "}
-                {derivedOwaspStandards.map((std) => (
-                  <span key={std} className="std-tag">
-                    {std}
-                  </span>
-                ))}
+                <h2 className="wb-card__title">
+                  {isEn ? "Security Controls (-W% Discount)" : "Kiểm soát Bảo mật (Giảm trực tiếp -W%)"}
+                </h2>
+                <p className="wb-card__sub">
+                  <code>R_final = max(1.0, round(R_ctx × (1 - min(0.80, Σw)), 1))</code>
+                </p>
               </div>
-              <div>
-                <strong>NIST AI RMF 1.0 ({derivedNistSubcategories.length}):</strong>{" "}
-                {derivedNistSubcategories.map((sub) => (
-                  <span key={sub} className="std-tag std-tag--nist">
-                    {sub}
-                  </span>
-                ))}
+              <div style={{ display: "flex", gap: "0.45rem", flexWrap: "wrap" }}>
+                <input
+                  type="search"
+                  className="wb-search-input"
+                  placeholder={isEn ? "Search controls..." : "Tìm mã hoặc tên kiểm soát..."}
+                  value={controlSearch}
+                  onChange={(e) => setControlSearch(e.target.value)}
+                />
+                <button
+                  type="button"
+                  className="button-secondary"
+                  onClick={() =>
+                    setActiveControls([
+                      ...builtInControls.map((c) => c.id),
+                      ...customControlBlocks.map((c) => c.code),
+                    ])
+                  }
+                >
+                  {isEn ? "Enable All" : "Bật tất cả"}
+                </button>
+                <button
+                  type="button"
+                  className="button-secondary"
+                  onClick={() => setActiveControls([])}
+                >
+                  {isEn ? "Clear" : "Bỏ chọn"}
+                </button>
               </div>
             </div>
 
-            {/* Concise AI Executive Overview in Technical Mode (without duplicating individual AI risk cards) */}
+            <div className="wb-discount-meter">
+              <div className="wb-discount-meter__top">
+                <span>
+                  {isEn ? "Selected Mitigation Capacity (Σw)" : "Tổng trọng số kiểm soát đang bật (Σw)"}
+                </span>
+                <span>
+                  {Math.round(cappedSelectedWeight * 100)}% / 80% max
+                </span>
+              </div>
+              <div className="wb-discount-meter__track">
+                <div
+                  className="wb-discount-meter__fill"
+                  style={{ width: `${Math.min(100, (cappedSelectedWeight / 0.8) * 100)}%` }}
+                />
+              </div>
+            </div>
+
+            <div className="dev-controls-grid">
+              {filteredCustomControls.map((cc) => {
+                const checked = activeControls.includes(cc.code);
+                return (
+                  <label
+                    key={cc.blueprint_id}
+                    className={`dev-control-card wb-custom-chip${checked ? " dev-control-card--active" : ""}`}
+                    onMouseEnter={() =>
+                      setHoveredFilter({
+                        kind: "control",
+                        controlId: cc.code,
+                        protectedKinds: cc.protected_kinds,
+                      })
+                    }
+                    onMouseLeave={() => setHoveredFilter(null)}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={() =>
+                        toggleArrayItem(activeControls, cc.code, setActiveControls)
+                      }
+                    />
+                    <div>
+                      <div className="dev-control-card__top">
+                        <code>✦ {cc.code}</code>
+                        <span className="pattern-pill">
+                          -{Math.round(cc.discount_weight * 100)}%
+                        </span>
+                      </div>
+                      <strong>{cc.name}</strong>
+                      <small>{cc.description}</small>
+                    </div>
+                  </label>
+                );
+              })}
+
+              {filteredBuiltInControls.map((ctrl) => {
+                const checked = activeControls.includes(ctrl.id);
+                return (
+                  <label
+                    key={ctrl.id}
+                    className={`dev-control-card${checked ? " dev-control-card--active" : ""}`}
+                    onMouseEnter={() =>
+                      setHoveredFilter({ kind: "control", controlId: ctrl.id })
+                    }
+                    onMouseLeave={() => setHoveredFilter(null)}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={() =>
+                        toggleArrayItem(activeControls, ctrl.id, setActiveControls)
+                      }
+                    />
+                    <div>
+                      <div className="dev-control-card__top">
+                        <code>{ctrl.id}</code>
+                        <span className="pattern-pill">
+                          -{(ctrl.weight * 100).toFixed(0)}%
+                        </span>
+                      </div>
+                      <strong>{ctrl.name}</strong>
+                      <small>{isEn ? ctrl.descriptionEn : ctrl.description}</small>
+                    </div>
+                  </label>
+                );
+              })}
+            </div>
+          </section>
+        )}
+
+        {/* ALWAYS-VISIBLE INTERACTIVE SCORE LEDGER TABLE */}
+        <section className="wb-card" aria-live="polite">
+          <div className="wb-card__header">
+            <div>
+              <h2 className="wb-card__title">
+                {isEn
+                  ? "Live Score Ledger (Cause → Effect Breakdown)"
+                  : "Bảng Đối chiếu Điểm Trực tiếp (Nhìn rõ tác động A → B → C)"}
+              </h2>
+              <p className="wb-card__sub">
+                {isEn
+                  ? "Every selection above updates its exact column in real time."
+                  : "Mọi lựa chọn ở A, B, C đều cập nhật tức thì vào đúng cột tương ứng bên dưới."}
+              </p>
+            </div>
+
+            <div style={{ display: "flex", alignItems: "center", gap: "0.55rem", flexWrap: "wrap" }}>
+              <span
+                className="wb-live-pill__score"
+                style={{
+                  backgroundColor: UNIFIED_SEVERITY_COLORS[academicReport.overallSeverity],
+                  padding: "0.28rem 0.7rem",
+                  fontSize: "0.8rem",
+                }}
+              >
+                Max: {formatScore(academicReport.overallScore)}/25 ({academicReport.overallSeverityLabel})
+              </span>
+              <span className="wb-live-pill" style={{ padding: "0.26rem 0.7rem" }}>
+                {isEn ? "Mean Risk:" : "Điểm TB:"}{" "}
+                <strong>{formatScore(academicReport.meanScore)}/25</strong>
+              </span>
+            </div>
+          </div>
+
+          <div className="wb-ledger-wrap">
+            <table className="wb-ledger-table">
+              <thead>
+                <tr>
+                  <th scope="col">{isEn ? "Risk Vector" : "Rủi ro phát sinh"}</th>
+                  <th scope="col">{isEn ? "Source (Part A)" : "Nguồn (Phần A)"}</th>
+                  <th scope="col">{isEn ? "Base (R₀)" : "Gốc (R₀)"}</th>
+                  <th scope="col">{isEn ? "Environment (Part B)" : "Môi trường (Phần B)"}</th>
+                  <th scope="col">{isEn ? "Controls (Part C)" : "Kiểm soát (Phần C)"}</th>
+                  <th scope="col">{isEn ? "Final Score" : "Điểm cuối"}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {academicReport.risks.map((r) => {
+                  const matchesHover =
+                    hoveredFilter === null
+                      ? null
+                      : hoveredFilter.kind === "source"
+                        ? r.technical.triggeredBy.some((t) => t === hoveredFilter.token)
+                        : r.technical.mitigationControlIds.includes(hoveredFilter.controlId) ||
+                          r.technical.appliedControlIds.includes(hoveredFilter.controlId) ||
+                          Boolean(
+                            hoveredFilter.protectedKinds &&
+                              (hoveredFilter.protectedKinds.length === 0 ||
+                                hoveredFilter.protectedKinds.includes(r.technical.kind)),
+                          );
+
+                  const rowClass =
+                    matchesHover === null
+                      ? ""
+                      : matchesHover
+                        ? "wb-ledger-row--highlight"
+                        : "wb-ledger-row--dim";
+
+                  const dL = r.technical.envDeltaL;
+                  const dI = r.technical.envDeltaI;
+                  const shiftText = `${dL >= 0 ? `+${dL}` : dL}L, +${dI}I`;
+                  const wPct = Math.round(r.technical.discountWeight * 100);
+
+                  return (
+                    <tr key={r.id} className={rowClass}>
+                      <td>
+                        <div style={{ display: "flex", alignItems: "center", gap: "0.35rem", flexWrap: "wrap" }}>
+                          <code>{r.id}</code>
+                          {r.isCustomBlueprint && (
+                            <span className="source-badge source-badge--ai">
+                              ✦ {isEn ? "Custom" : "Tự tạo"}
+                            </span>
+                          )}
+                          {r.id.startsWith("AI-") && (
+                            <span className="source-badge source-badge--ai">✦ AI</span>
+                          )}
+                        </div>
+                        <strong style={{ color: "var(--text-primary)" }}>{r.title}</strong>
+                      </td>
+
+                      <td>
+                        <div style={{ display: "flex", flexWrap: "wrap", gap: "0.25rem" }}>
+                          {r.technical.triggeredBy.map((src) => (
+                            <span key={src} className="std-tag" style={{ margin: 0 }}>
+                              {src}
+                            </span>
+                          ))}
+                        </div>
+                      </td>
+
+                      <td className="wb-ledger-mono">
+                        {r.technical.baseLikelihood}×{r.technical.baseImpact} ={" "}
+                        <strong>{r.technical.baseScore}</strong>
+                      </td>
+
+                      <td className="wb-ledger-mono">
+                        <span style={{ color: "var(--text-muted)" }}>({shiftText})</span> →{" "}
+                        {r.technical.contextLikelihood}×{r.technical.contextImpact} ={" "}
+                        <strong>{r.technical.contextScore}</strong>
+                      </td>
+
+                      <td className="wb-ledger-mono">
+                        {wPct > 0 ? (
+                          <span style={{ color: "var(--sev-low)" }}>
+                            -{wPct}% ({r.technical.appliedControlIds.length}{" "}
+                            {isEn ? "ctrl" : "KS"})
+                          </span>
+                        ) : (
+                          <span style={{ color: "var(--text-muted)" }}>0%</span>
+                        )}
+                      </td>
+
+                      <td className="wb-ledger-mono">
+                        <span
+                          className="wb-live-pill__score"
+                          style={{
+                            backgroundColor: UNIFIED_SEVERITY_COLORS[r.severity],
+                            fontSize: "0.78rem",
+                          }}
+                        >
+                          {formatScore(r.score)} / 25 · {r.severity}
+                        </span>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+    );
+  }
+
+  /* ========================================================================
+     VIEW: OVERVIEW (4 KPI Cards + 2-Column 5x5 Matrix & AI Executive Summary)
+     ======================================================================== */
+  if (activeNav === "overview") {
+    return (
+      <div className="wb-stack">
+        <div className="wb-kpi-grid">
+          <div className="wb-kpi-card">
+            <span className="wb-kpi-card__label">
+              {isEn ? "Peak Residual Risk (Max)" : "Điểm rủi ro cao nhất (Max)"}
+            </span>
+            <div className="wb-kpi-card__value">
+              <span style={{ color: UNIFIED_SEVERITY_COLORS[academicReport.overallSeverity] }}>
+                {formatScore(academicReport.overallScore)}/25
+              </span>
+              <span
+                className="wb-live-pill__score"
+                style={{ backgroundColor: UNIFIED_SEVERITY_COLORS[academicReport.overallSeverity] }}
+              >
+                {academicReport.overallSeverityLabel}
+              </span>
+            </div>
+            <span className="wb-kpi-card__sub">
+              {academicReport.risks.length} {isEn ? "active risk vectors" : "vector rủi ro"}
+            </span>
+          </div>
+
+          <div className="wb-kpi-card">
+            <span className="wb-kpi-card__label">
+              {isEn ? "System Mean Risk" : "Điểm trung bình hệ thống (Mean)"}
+            </span>
+            <div className="wb-kpi-card__value">
+              <span>{formatScore(academicReport.meanScore)}/25</span>
+            </div>
+            <span className="wb-kpi-card__sub">
+              {academicReport.environment.shortTags.join(" · ")}
+            </span>
+          </div>
+
+          <div className="wb-kpi-card">
+            <span className="wb-kpi-card__label">
+              {isEn ? "Control Coverage" : "Độ phủ kiểm soát"}
+            </span>
+            <div className="wb-kpi-card__value">
+              <span>{controlCoveragePct}%</span>
+            </div>
+            <span className="wb-kpi-card__sub">
+              {activeControls.length}/{totalControlsCount} {isEn ? "active" : "đang bật"} · Σw{" "}
+              {Math.round(cappedSelectedWeight * 100)}%
+            </span>
+          </div>
+
+          <div className="wb-kpi-card">
+            <span className="wb-kpi-card__label">
+              {isEn ? "AI & Custom Vectors" : "Rủi ro AI & Tự định nghĩa"}
+            </span>
+            <div className="wb-kpi-card__value">
+              <span style={{ color: "#9333ea" }}>
+                ✦ {aiRiskCount + activeBlueprintIds.length}
+              </span>
+            </div>
+            <span className="wb-kpi-card__sub">
+              {activeBlueprintIds.length} {isEn ? "custom blocks" : "khối tùy chỉnh"} ·{" "}
+              {aiRiskCount} AI
+            </span>
+          </div>
+        </div>
+
+        <div className="wb-overview-split">
+          <RiskDashboard
+            language={language}
+            assessment={dashboardAssessment}
+            view="summary"
+            selectedCell={matrixCellFilter}
+            onCellClick={(likelihood, impact) => {
+              setMatrixCellFilter({ likelihood, impact });
+              setActiveNav("risks");
+            }}
+          />
+
+          <div className="wb-stack">
             <section
-              className="report__ai-box ai-surface dev-ai-rationale-box"
+              className="report__ai-box ai-surface"
               aria-label={isEn ? "AI Executive Overview" : "Đánh giá tổng quan từ AI"}
             >
               <div className="report__section-top">
@@ -851,18 +889,12 @@ export function DevWorkbench({
                   </span>
                   <h3>
                     {isEn
-                      ? "✦ AI Architectural & Contextual Overview"
-                      : "✦ Đánh giá tổng quan Kiến trúc & Ngữ cảnh từ AI"}
+                      ? "✦ Architectural & Contextual Analysis"
+                      : "✦ Phân tích Kiến trúc & Ngữ cảnh từ AI"}
                   </h3>
                 </div>
                 <span className="source-badge source-badge--ai">
-                  <span className="source-badge__icon" aria-hidden="true">
-                    ✦
-                  </span>
-                  <span>
-                    {academicReport.aiAnalysis.engineLabel} ·{" "}
-                    {Math.round(academicReport.aiAnalysis.confidence * 100)}%
-                  </span>
+                  ✦ {Math.round(academicReport.aiAnalysis.confidence * 100)}%
                 </span>
               </div>
 
@@ -875,161 +907,269 @@ export function DevWorkbench({
                   <li key={ins}>{ins}</li>
                 ))}
               </ul>
-
-              <p className="report__ai-rationale">
-                <strong>{isEn ? "Technical Rationale:" : "Cơ sở kỹ thuật:"}</strong>{" "}
-                {academicReport.aiAnalysis.rationale}
-              </p>
             </section>
 
-            <div className="dev-matrix-and-stats">
-              <RiskDashboard
-                language={language}
-                assessment={{
-                  results: academicReport.risks.map((r) => ({
-                    source_component: r.technical.triggeredBy.join(", "),
-                    risk_id: r.id,
-                    risk_name: isEn
-                      ? r.technical.name
-                      : `${r.title} (${r.technical.name})`,
-                    nist_categories: r.technical.nist,
-                    attack_scenario: `${r.explanation} [OWASP: ${r.technical.owasp.join(", ")}]`,
-                    inherent_score: r.technical.baseScore,
-                    residual_likelihood: r.likelihood,
-                    residual_impact: r.impact,
-                    residual_score: r.score,
-                    severity_level: r.severity,
-                    recommended_action: r.recommendations[0] ?? "",
-                    missing_mitigations: r.technical.missingControlIds.map(
-                      (cid) =>
-                        `[${cid}] ${TECHNICAL_CONTROLS[cid]?.name ?? cid} (w=${((TECHNICAL_CONTROLS[cid]?.weight ?? 0) * 100).toFixed(0)}%)`,
-                    ),
-                  })),
-                  overall_risk_score: academicReport.overallScore,
-                  overall_severity: academicReport.overallSeverity,
-                  risk_matrix_summary: buildMatrixFromRisks(academicReport.risks),
-                }}
-              />
-            </div>
-
-            <div className="report__technical">
-              <h3>
-                {isEn
-                  ? "Traceability Matrix (Pattern → OWASP / NIST → Residual Score)"
-                  : "Ma trận truy vết (Pattern → OWASP / NIST → Điểm rủi ro)"}
-              </h3>
-              <table>
-                <thead>
-                  <tr>
-                    <th scope="col">Risk Vector</th>
-                    <th scope="col">Origin</th>
-                    <th scope="col">Trigger</th>
-                    <th scope="col">Score (Base → Residual)</th>
-                    <th scope="col">OWASP</th>
-                    <th scope="col">NIST AI RMF</th>
-                    <th scope="col">Controls</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {academicReport.risks.map((risk) => {
-                    const isAiVector = risk.id.startsWith("AI-");
-                    return (
-                      <tr key={risk.id}>
-                        <td>
-                          <code>{risk.id}</code>
-                          <br />
-                          <strong>{risk.technical.name}</strong>
-                          <br />
-                          <small>{risk.title}</small>
-                        </td>
-                        <td>
-                          <span
-                            className={`source-badge ${
-                              isAiVector ? "source-badge--ai" : "source-badge--system"
-                            }`}
-                          >
-                            <span className="source-badge__icon" aria-hidden="true">
-                              {isAiVector ? "✦" : "▣"}
-                            </span>
-                            <span>{isAiVector ? "AI Analysis" : "System Rule"}</span>
-                          </span>
-                        </td>
-                        <td>
-                          {risk.technical.triggeredBy.map((src) => (
-                            <div key={src}>
-                              <code>{src}</code>
-                            </div>
-                          ))}
-                        </td>
-                        <td>
-                          <div>
-                            Base:{" "}
-                            <code>
-                              {risk.technical.baseLikelihood}×{risk.technical.baseImpact}=
-                              {risk.technical.baseScore}
-                            </code>
-                          </div>
-                          <div>
-                            Ctx:{" "}
-                            <code>
-                              L={risk.technical.contextLikelihood}, W=
-                              {(risk.technical.discountWeight * 100).toFixed(0)}%
-                            </code>
-                          </div>
-                          <div>
-                            <strong>
-                              Residual: {risk.likelihood}×{risk.impact}={risk.score}/25 (
-                              {risk.severity})
-                            </strong>
-                          </div>
-                        </td>
-                        <td>
-                          {risk.technical.owasp.map((item) => (
-                            <div key={item}>
-                              <span className="std-tag">{item}</span>
-                            </div>
-                          ))}
-                        </td>
-                        <td>
-                          {risk.technical.nist.map((item) => (
-                            <span key={item} className="std-tag std-tag--nist">
-                              {item}
-                            </span>
-                          ))}
-                        </td>
-                        <td>
-                          {risk.technical.appliedControlIds.length > 0 && (
-                            <div>
-                              <strong>Applied:</strong>{" "}
-                              {risk.technical.appliedControlIds.map((id) => (
-                                <code key={id} className="ctrl-applied">
-                                  ✓ {id}
-                                </code>
-                              ))}
-                            </div>
-                          )}
-                          {risk.technical.missingControlIds.length > 0 ? (
-                            <div>
-                              <strong>Missing:</strong>{" "}
-                              {risk.technical.missingControlIds.map((id) => (
-                                <code key={id} className="ctrl-missing">
-                                  ! {id}
-                                </code>
-                              ))}
-                            </div>
-                          ) : (
-                            <small>All mapped controls applied</small>
-                          )}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          </section>
+            <section className="wb-card" style={{ gap: "0.65rem" }}>
+              <div>
+                <strong style={{ fontSize: "0.84rem" }}>
+                  OWASP LLM Top 10 ({derivedOwaspStandards.length}):
+                </strong>
+                <div style={{ marginTop: "0.3rem" }}>
+                  {derivedOwaspStandards.map((std) => (
+                    <span key={std} className="std-tag">
+                      {std}
+                    </span>
+                  ))}
+                </div>
+              </div>
+              <div>
+                <strong style={{ fontSize: "0.84rem" }}>
+                  NIST AI RMF 1.0 ({derivedNistSubcategories.length}):
+                </strong>
+                <div style={{ marginTop: "0.3rem" }}>
+                  {derivedNistSubcategories.map((sub) => (
+                    <span key={sub} className="std-tag std-tag--nist">
+                      {sub}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            </section>
+          </div>
         </div>
-      )}
-    </div>
+      </div>
+    );
+  }
+
+  /* ========================================================================
+     VIEW: RISKS (Collapsible Risk Vector Cards + Filters)
+     ======================================================================== */
+  if (activeNav === "risks") {
+    return (
+      <RiskDashboard
+        language={language}
+        assessment={dashboardAssessment}
+        view="list"
+        selectedCell={matrixCellFilter}
+        onClearCellFilter={() => setMatrixCellFilter(null)}
+      />
+    );
+  }
+
+  /* ========================================================================
+     VIEW: TRACEABILITY MATRIX (Sticky Header + Filter + Export)
+     ======================================================================== */
+  function exportTraceCsv(): void {
+    const header =
+      "Risk ID,Name,Origin,Triggered By,Base Score,Context Score,Discount,Final Score,Severity,OWASP,NIST";
+    const rows = academicReport.risks.map((r) => {
+      const origin = r.isCustomBlueprint
+        ? "Custom Blueprint"
+        : r.id.startsWith("AI-")
+          ? "AI Analysis"
+          : "System Rule";
+      const cols = [
+        r.id,
+        r.technical.name,
+        origin,
+        r.technical.triggeredBy.join(" | "),
+        `${r.technical.baseLikelihood}x${r.technical.baseImpact}=${r.technical.baseScore}`,
+        `${r.technical.contextLikelihood}x${r.technical.contextImpact}=${r.technical.contextScore}`,
+        `-${Math.round(r.technical.discountWeight * 100)}%`,
+        formatScore(r.score),
+        r.severity,
+        r.technical.owasp.join(" | "),
+        r.technical.nist.join(" | "),
+      ];
+      return cols.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(",");
+    });
+    downloadTextFile(
+      `traceability-${systemName.toLowerCase().replace(/\s+/g, "-")}.csv`,
+      [header, ...rows].join("\n"),
+      "text/csv",
+    );
+  }
+
+  function exportTraceMarkdown(): void {
+    const lines = [
+      `# Traceability Matrix — ${academicReport.answers.system_name}`,
+      `- **Peak Score (Max):** ${formatScore(academicReport.overallScore)}/25 (${academicReport.overallSeverity})`,
+      `- **Mean Score:** ${formatScore(academicReport.meanScore)}/25`,
+      "",
+      "| Risk ID | Name | Trigger | Base | Context | Discount | Final | OWASP | NIST |",
+      "|---|---|---|---|---|---|---|---|---|",
+      ...academicReport.risks.map(
+        (r) =>
+          `| ${r.id} | ${r.technical.name} | ${r.technical.triggeredBy.join(", ")} | ${r.technical.baseScore} | ${r.technical.contextScore} | -${Math.round(r.technical.discountWeight * 100)}% | ${formatScore(r.score)}/25 (${r.severity}) | ${r.technical.owasp.join(", ")} | ${r.technical.nist.join(", ")} |`,
+      ),
+    ];
+    downloadTextFile(
+      `traceability-${systemName.toLowerCase().replace(/\s+/g, "-")}.md`,
+      lines.join("\n"),
+      "text/markdown",
+    );
+  }
+
+  const filteredTraceRisks = academicReport.risks.filter((r) => {
+    if (!traceFilter.trim()) return true;
+    const q = traceFilter.toLowerCase();
+    return (
+      r.id.toLowerCase().includes(q) ||
+      r.technical.name.toLowerCase().includes(q) ||
+      r.title.toLowerCase().includes(q) ||
+      r.technical.owasp.some((o) => o.toLowerCase().includes(q)) ||
+      r.technical.nist.some((n) => n.toLowerCase().includes(q))
+    );
+  });
+
+  return (
+    <section className="wb-card">
+      <div className="wb-card__header">
+        <div>
+          <h2 className="wb-card__title">
+            {isEn
+              ? "Traceability Matrix (Block → Environment → Control → Final Score)"
+              : "Ma trận Truy vết (Khối kiến trúc → Môi trường → Kiểm soát → Điểm cuối)"}
+          </h2>
+          <p className="wb-card__sub">
+            {filteredTraceRisks.length}/{academicReport.risks.length}{" "}
+            {isEn ? "mapped risk vectors" : "vector rủi ro được ánh xạ"}
+          </p>
+        </div>
+
+        <div style={{ display: "flex", gap: "0.45rem", flexWrap: "wrap" }}>
+          <input
+            type="search"
+            className="wb-search-input"
+            placeholder={
+              isEn ? "Filter OWASP, NIST, or ID..." : "Lọc theo mã OWASP, NIST, tên..."
+            }
+            value={traceFilter}
+            onChange={(e) => setTraceFilter(e.target.value)}
+          />
+          <button type="button" className="button-secondary" onClick={exportTraceMarkdown}>
+            ↓ Markdown
+          </button>
+          <button type="button" className="button-secondary" onClick={exportTraceCsv}>
+            ↓ CSV
+          </button>
+        </div>
+      </div>
+
+      <div className="wb-table-wrap">
+        <table className="wb-trace-table">
+          <thead>
+            <tr>
+              <th scope="col">Risk Vector</th>
+              <th scope="col">Origin</th>
+              <th scope="col">Trigger</th>
+              <th scope="col">Score Progression</th>
+              <th scope="col">OWASP</th>
+              <th scope="col">NIST AI RMF</th>
+              <th scope="col">Controls</th>
+            </tr>
+          </thead>
+          <tbody>
+            {filteredTraceRisks.map((risk) => {
+              const isAiOrCustom = risk.id.startsWith("AI-") || Boolean(risk.isCustomBlueprint);
+              return (
+                <tr key={risk.id}>
+                  <td>
+                    <code>{risk.id}</code>
+                    <br />
+                    <strong>{risk.technical.name}</strong>
+                    <br />
+                    <small>{risk.title}</small>
+                  </td>
+                  <td>
+                    <span
+                      className={`source-badge ${
+                        isAiOrCustom ? "source-badge--ai" : "source-badge--system"
+                      }`}
+                    >
+                      <span className="source-badge__icon" aria-hidden="true">
+                        {isAiOrCustom ? "✦" : "▣"}
+                      </span>
+                      <span>
+                        {risk.isCustomBlueprint
+                          ? "Custom"
+                          : risk.id.startsWith("AI-")
+                            ? "AI"
+                            : "System"}
+                      </span>
+                    </span>
+                  </td>
+                  <td>
+                    {risk.technical.triggeredBy.map((src) => (
+                      <div key={src}>
+                        <code>{src}</code>
+                      </div>
+                    ))}
+                  </td>
+                  <td>
+                    <div>
+                      R₀:{" "}
+                      <code>
+                        {risk.technical.baseLikelihood}×{risk.technical.baseImpact}=
+                        {risk.technical.baseScore}
+                      </code>
+                    </div>
+                    <div>
+                      R_ctx:{" "}
+                      <code>
+                        {risk.technical.contextLikelihood}×{risk.technical.contextImpact}=
+                        {risk.technical.contextScore} (-
+                        {(risk.technical.discountWeight * 100).toFixed(0)}%)
+                      </code>
+                    </div>
+                    <div>
+                      <strong style={{ color: UNIFIED_SEVERITY_COLORS[risk.severity] }}>
+                        Final: {formatScore(risk.score)}/25 ({risk.severity})
+                      </strong>
+                    </div>
+                  </td>
+                  <td>
+                    {risk.technical.owasp.map((item) => (
+                      <div key={item}>
+                        <span className="std-tag">{item}</span>
+                      </div>
+                    ))}
+                  </td>
+                  <td>
+                    {risk.technical.nist.map((item) => (
+                      <span key={item} className="std-tag std-tag--nist">
+                        {item}
+                      </span>
+                    ))}
+                  </td>
+                  <td>
+                    {risk.technical.appliedControlIds.length > 0 && (
+                      <div>
+                        {risk.technical.appliedControlIds.map((id) => (
+                          <code key={id} className="ctrl-applied">
+                            ✓ {id}
+                          </code>
+                        ))}
+                      </div>
+                    )}
+                    {risk.technical.missingControlIds.length > 0 ? (
+                      <div>
+                        {risk.technical.missingControlIds.map((id) => (
+                          <code key={id} className="ctrl-missing">
+                            ! {id}
+                          </code>
+                        ))}
+                      </div>
+                    ) : (
+                      <small>✓ Complete</small>
+                    )}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </section>
   );
 }

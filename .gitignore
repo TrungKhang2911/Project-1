@@ -10,3 +10,6 @@ frontend/tsconfig.tsbuildinfo
 .env
 .env.*
 !.env.example
+
+backend/app/data/saved_assessments.json
+backend/app/data/custom_blueprints.json

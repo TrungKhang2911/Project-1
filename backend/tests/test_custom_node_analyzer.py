@@ -207,3 +207,47 @@ def test_analyze_graph_endpoint_returns_emergent_ai_risks(monkeypatch: Any) -> N
     assert len(analysis["ai_risks"]) == 1
     assert analysis["ai_risks"][0]["risk_id"] == "AI-GRAPH-01"
     assert analysis["ai_risks"][0]["involved_node_ids"] == ["L1_RAG", "L2_PUB"]
+
+
+def test_custom_blueprints_crud_endpoints(tmp_path: Any) -> None:
+    from app.core.blueprint_store import CustomBlueprintStore
+    from app.main import app
+
+    with TestClient(app) as client:
+        app.state.blueprint_store = CustomBlueprintStore(tmp_path / "blueprints.json")
+
+        create_resp = client.post(
+            "/api/v1/agentic/blueprints",
+            json={
+                "code": "BROWSER_AGENT",
+                "name": "Browser Automation Agent",
+                "description": "Controls headless Chrome DOM actions.",
+                "category": "pattern",
+                "risks": [
+                    {
+                        "id": "DOM_HIJACK",
+                        "title": "Indirect DOM Prompt Hijacking",
+                        "explanation": "Malicious webpage DOM manipulates agent actions.",
+                        "kind": "injection",
+                        "base_l": 4,
+                        "base_i": 4,
+                        "owasp": ["OWASP LLM01:2025 Prompt Injection"],
+                        "nist": ["MAP 5.1"],
+                        "mitigation_control_ids": ["CTRL_GUARDRAILS"],
+                        "recommendation": "Isolate browser context and sanitize DOM.",
+                    }
+                ],
+                "ai_generated": True,
+            },
+        )
+        assert create_resp.status_code == 201
+        created = create_resp.json()
+        bp_id = created["blueprint_id"]
+
+        list_resp = client.get("/api/v1/agentic/blueprints")
+        assert list_resp.status_code == 200
+        assert len(list_resp.json()["blueprints"]) == 1
+
+        del_resp = client.delete(f"/api/v1/agentic/blueprints/{bp_id}")
+        assert del_resp.status_code == 204
+        assert client.get("/api/v1/agentic/blueprints").json()["blueprints"] == []

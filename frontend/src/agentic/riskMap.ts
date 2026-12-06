@@ -9,6 +9,7 @@ import type {
   AgenticPattern,
   Autonomy,
   Collaboration,
+  CustomBlueprintRecord,
   Language,
   PatternDetection,
   QuestionnaireAnswers,
@@ -788,117 +789,113 @@ export function getSeverityLabel(severity: Severity, language: Language = "vi"):
 
 export function severityFor(score: number): Severity {
   if (score <= 5) return "Low";
-  if (score <= 11) return "Medium";
-  if (score <= 19) return "High";
+  if (score < 12) return "Medium";
+  if (score < 20) return "High";
   return "Critical";
+}
+
+export function round1(val: number): number {
+  return Math.round(val * 10) / 10;
+}
+
+export function formatScore(val: number): string {
+  return Number.isInteger(val) ? `${val}` : val.toFixed(1);
 }
 
 const clamp = (value: number): Level => Math.min(5, Math.max(1, value)) as Level;
 
-interface Adjustment {
-  likelihood?: number;
-  impact?: number;
-  note: string;
+export interface EnvironmentShifts {
+  deltaL: number;
+  deltaI: number;
+  exposureDeltaL: number;
+  hitlDeltaL: number;
+  dataDeltaI: number;
+  reasons: string[];
+  shortTags: string[];
 }
 
-function oversightAdjustment(
+export function computeEnvironmentShifts(
   detection: PatternDetection,
   answers: QuestionnaireAnswers,
   language: Language,
-): Adjustment | null {
+): EnvironmentShifts {
   const isEn = language === "en";
-  switch (detection.human_oversight) {
-    case "full":
-      return {
-        likelihood: -2,
-        note: isEn
-          ? "Reduced likelihood because all actions require manual approval."
-          : "Giảm mức độ rủi ro do mọi tác vụ đều yêu cầu phê duyệt thủ công.",
-      };
-    case "partial":
-      return {
-        likelihood: -1,
-        note: isEn
-          ? "Partially reduced likelihood because high-impact actions require approval."
-          : "Giảm một phần rủi ro do các tác vụ quan trọng có bước phê duyệt.",
-      };
-    case "none":
-      if (answers.autonomy === "answer_only") {
-        return {
-          likelihood: -2,
-          note: isEn
-            ? "Reduced likelihood because the system only returns information without executing actions."
-            : "Giảm mức độ rủi ro do hệ thống chỉ phản hồi thông tin, không tự thực thi tác vụ.",
-        };
-      }
-      if (answers.autonomy === "full_auto") {
-        return {
-          likelihood: 1,
-          note: isEn
-            ? "Increased likelihood because actions execute autonomously without review."
-            : "Tăng mức độ rủi ro do hệ thống thực thi tự động hoàn toàn.",
-        };
-      }
-      return {
-        note: isEn
-          ? "Operational scenarios indicate autonomous action execution without approval."
-          : "Theo mô tả kịch bản, hệ thống có thực thi tác vụ tự động không qua phê duyệt.",
-      };
-  }
-}
+  const reasons: string[] = [];
+  const shortTags: string[] = [];
 
-function adjustmentsFor(
-  risk: RiskTemplate,
-  detection: PatternDetection,
-  answers: QuestionnaireAnswers,
-  language: Language,
-): Adjustment[] {
-  const isEn = language === "en";
-  const adjustments: Adjustment[] = [];
-  if (risk.kind === "action") {
-    const oversight = oversightAdjustment(detection, answers, language);
-    if (oversight) adjustments.push(oversight);
-    if (answers.sensitive_data.includes("financial")) {
-      adjustments.push({
-        impact: 1,
-        note: isEn
-          ? "Increased impact due to financial data processing."
-          : "Tăng mức độ ảnh hưởng do liên quan đến dữ liệu tài chính.",
-      });
-    }
+  const exposureDeltaL = answers.audience === "public" ? 1 : 0;
+  if (exposureDeltaL > 0) {
+    shortTags.push(isEn ? "Public (+1L)" : "Công khai (+1L)");
+    reasons.push(
+      isEn
+        ? "Public network exposure (+1 Likelihood)."
+        : "Mở công khai cho người dùng bên ngoài (+1L).",
+    );
+  } else {
+    shortTags.push(isEn ? "Internal (0L)" : "Nội bộ (0L)");
   }
-  if ((risk.kind === "injection" || risk.kind === "leak") && answers.audience === "public") {
-    adjustments.push({
-      likelihood: 1,
-      note: isEn
-        ? "Increased likelihood due to public user exposure."
-        : "Tăng khả năng xảy ra do hệ thống mở cho người dùng bên ngoài.",
-    });
+
+  let hitlDeltaL = 0;
+  if (detection.human_oversight === "full" || answers.autonomy === "answer_only") {
+    hitlDeltaL = -1;
+    shortTags.push(isEn ? "Full HITL (-1L)" : "Duyệt toàn bộ (-1L)");
+    reasons.push(
+      isEn
+        ? "Mandatory human approval / answer-only (-1 Likelihood)."
+        : "Phê duyệt toàn bộ tác vụ (-1L).",
+    );
+  } else if (detection.human_oversight === "none") {
+    hitlDeltaL = 1;
+    shortTags.push(isEn ? "Autonomous (+1L)" : "Tự động (+1L)");
+    reasons.push(
+      isEn
+        ? "Autonomous execution without human review (+1 Likelihood)."
+        : "Tự động hoàn toàn không qua phê duyệt (+1L).",
+    );
+  } else {
+    shortTags.push(isEn ? "Partial HITL (0L)" : "Duyệt quan trọng (0L)");
   }
-  if (risk.kind === "leak" && answers.sensitive_data.length > 0) {
-    adjustments.push({
-      impact: 1,
-      note: isEn
-        ? "Increased impact due to sensitive data exposure."
-        : "Tăng mức độ ảnh hưởng do hệ thống xử lý dữ liệu nhạy cảm.",
-    });
+
+  let dataDeltaI = 0;
+  if (
+    answers.sensitive_data.includes("financial") ||
+    answers.sensitive_data.includes("confidential")
+  ) {
+    dataDeltaI = 2;
+    shortTags.push(isEn ? "Critical Data (+2I)" : "Tài chính/Mật (+2I)");
+    reasons.push(
+      isEn
+        ? "Financial or confidential IP data (+2 Impact)."
+        : "Xử lý dữ liệu tài chính / bí mật kinh doanh (+2I).",
+    );
+  } else if (answers.sensitive_data.includes("personal")) {
+    dataDeltaI = 1;
+    shortTags.push(isEn ? "PII (+1I)" : "Dữ liệu PII (+1I)");
+    reasons.push(
+      isEn
+        ? "Personal / PII data processing (+1 Impact)."
+        : "Xử lý dữ liệu cá nhân PII (+1I).",
+    );
+  } else {
+    shortTags.push(isEn ? "Standard Data (0I)" : "Dữ liệu thường (0I)");
   }
-  if (risk.boostWhenResources?.some((resource) => answers.resources.includes(resource))) {
-    adjustments.push({
-      likelihood: 1,
-      note: isEn
-        ? "Increased likelihood due to ingestion of external documents or web content."
-        : "Tăng khả năng xảy ra do hệ thống tiếp nhận dữ liệu từ tài liệu hoặc Internet.",
-    });
-  }
-  return adjustments;
+
+  return {
+    deltaL: exposureDeltaL + hitlDeltaL,
+    deltaI: dataDeltaI,
+    exposureDeltaL,
+    hitlDeltaL,
+    dataDeltaI,
+    reasons,
+    shortTags,
+  };
 }
 
 /* ------------------------------------------------------------------ */
 /* Report                                                              */
 /* ------------------------------------------------------------------ */
 
-export type RiskOrigin = "system_rule" | "ai_inferred_pattern";
+export type RiskOrigin = "system_rule" | "ai_inferred_pattern" | "custom_blueprint";
 
 export interface ReportedRisk {
   id: string;
@@ -912,8 +909,10 @@ export interface ReportedRisk {
   recommendations: string[];
   adjustments: string[];
   origin: RiskOrigin;
+  isCustomBlueprint?: boolean;
   technical: {
     name: string;
+    kind: RiskKind;
     owasp: string[];
     nist: string[];
     references: string[];
@@ -921,7 +920,11 @@ export interface ReportedRisk {
     baseLikelihood: Level;
     contextLikelihood: Level;
     baseImpact: Level;
+    contextImpact: Level;
     baseScore: number;
+    contextScore: number;
+    envDeltaL: number;
+    envDeltaI: number;
     mitigationControlIds: string[];
     appliedControlIds: string[];
     missingControlIds: string[];
@@ -945,8 +948,10 @@ export interface RiskReport {
   detectedPatternsInfo: PatternDisplayInfo[];
   summary: string;
   overallScore: number;
+  meanScore: number;
   overallSeverity: Severity;
   overallSeverityLabel: string;
+  environment: EnvironmentShifts;
   oversightNote: string;
   risks: ReportedRisk[];
   aiAnalysis: AiAnalysisSummary;
@@ -999,6 +1004,8 @@ function buildContextualAiAnalysis(
   answers: QuestionnaireAnswers,
   activeControls: string[],
   language: Language,
+  envShifts: EnvironmentShifts,
+  customControls: CustomBlueprintRecord[],
 ): AiAnalysisSummary {
   const isEn = language === "en";
   const activeSet = new Set(activeControls);
@@ -1017,41 +1024,55 @@ function buildContextualAiAnalysis(
     title: string,
     explanation: string,
     techName: string,
+    kind: RiskKind,
     baseL: Level,
     baseI: Level,
-    ctxDeltaL: number,
-    ctxDeltaI: number,
     owasp: string[],
     nist: string[],
     controlIds: string[],
     recommendations: string[],
     triggeredBy: string[],
   ): ReportedRisk => {
-    const contextLikelihood = clamp(baseL + ctxDeltaL);
-    const impact = clamp(baseI + ctxDeltaI);
-    const appliedIds = controlIds.filter((cid) => activeSet.has(cid));
-    const missingIds = controlIds.filter((cid) => !activeSet.has(cid));
-    const discountWeight = Math.min(
-      0.8,
-      appliedIds.reduce((sum, cid) => sum + (TECHNICAL_CONTROLS[cid]?.weight ?? 0), 0),
+    const contextLikelihood = clamp(baseL + envShifts.deltaL);
+    const contextImpact = clamp(baseI + envShifts.deltaI);
+    const contextScore = contextLikelihood * contextImpact;
+
+    const matchingCustomControls = customControls.filter(
+      (cc) =>
+        activeSet.has(cc.code) &&
+        (cc.protected_kinds.length === 0 || cc.protected_kinds.includes(kind)),
     );
+    const appliedBuiltIn = controlIds.filter((cid) => activeSet.has(cid));
+    const appliedIds = [
+      ...appliedBuiltIn,
+      ...matchingCustomControls.map((cc) => cc.code),
+    ];
+    const missingIds = controlIds.filter((cid) => !activeSet.has(cid));
+
+    const rawDiscount =
+      appliedBuiltIn.reduce((sum, cid) => sum + (TECHNICAL_CONTROLS[cid]?.weight ?? 0), 0) +
+      matchingCustomControls.reduce((sum, cc) => sum + cc.discount_weight, 0);
+    const discountWeight = Math.min(0.8, rawDiscount);
+
+    const score = Math.max(1, round1(contextScore * (1 - discountWeight)));
     const likelihood = clamp(Math.round(contextLikelihood * (1 - discountWeight)));
-    const score = likelihood * impact;
     const severity = severityFor(score);
-    const notes: string[] = [];
+
+    const notes = [...envShifts.reasons];
     if (discountWeight > 0) {
       notes.push(
         isEn
-          ? `Applied ${appliedIds.length} controls (${appliedIds.join(", ")}): ${(discountWeight * 100).toFixed(0)}% discount → L = ${likelihood}.`
-          : `Áp dụng ${appliedIds.length} kiểm soát (${appliedIds.join(", ")}): giảm ${(discountWeight * 100).toFixed(0)}% → L = ${likelihood}.`,
+          ? `Applied ${appliedIds.length} control(s) (${appliedIds.join(", ")}): -${(discountWeight * 100).toFixed(0)}% → R = ${formatScore(score)}/25.`
+          : `Áp dụng ${appliedIds.length} kiểm soát (${appliedIds.join(", ")}): giảm ${(discountWeight * 100).toFixed(0)}% → R = ${formatScore(score)}/25.`,
       );
     }
+
     return {
       id,
       title,
       explanation,
       likelihood,
-      impact,
+      impact: contextImpact,
       score,
       severity,
       severityLabel: getSeverityLabel(severity, language),
@@ -1060,6 +1081,7 @@ function buildContextualAiAnalysis(
       origin: "ai_inferred_pattern",
       technical: {
         name: techName,
+        kind,
         owasp,
         nist,
         references: [...owasp, ...nist.map((n) => `NIST AI RMF ${n}`)],
@@ -1067,7 +1089,11 @@ function buildContextualAiAnalysis(
         baseLikelihood: baseL,
         contextLikelihood,
         baseImpact: baseI,
+        contextImpact,
         baseScore: baseL * baseI,
+        contextScore,
+        envDeltaL: envShifts.deltaL,
+        envDeltaI: envShifts.deltaI,
         mitigationControlIds: controlIds,
         appliedControlIds: appliedIds,
         missingControlIds: missingIds,
@@ -1075,11 +1101,6 @@ function buildContextualAiAnalysis(
       },
     };
   };
-
-  const pubDelta = answers.audience === "public" ? 1 : 0;
-  const sensDelta = answers.sensitive_data.length > 0 ? 1 : 0;
-  const autoDelta =
-    detection.human_oversight === "none" ? 1 : detection.human_oversight === "full" ? -1 : 0;
 
   const ai01 = scoreAiTemplate(
     "AI-01",
@@ -1090,10 +1111,9 @@ function buildContextualAiAnalysis(
       ? `In the context of ${sysName} (${scenarioSample}), adversarial or malformed inputs across multi-turn interactions can redirect task objectives and bypass workflow constraints.`
       : `Trong kịch bản vận hành của ${sysName} (${scenarioSample}), dữ liệu đầu vào bất thường qua nhiều lượt tương tác có thể làm lệch mục tiêu xử lý và vượt qua ràng buộc nghiệp vụ.`,
     "Contextual workflow & scenario objective hijacking",
+    "injection",
     3,
-    4,
-    pubDelta,
-    sensDelta,
+    3,
     ["OWASP LLM01:2025 Prompt Injection", "OWASP Agentic AI: Goal Manipulation"],
     ["MAP 5.1", "MEASURE 2.7", "MANAGE 2.2"],
     ["CTRL_SYS_PROMPT_SEP", "CTRL_GUARDRAILS"],
@@ -1106,7 +1126,7 @@ function buildContextualAiAnalysis(
           "Tách biệt dữ liệu đầu vào trong kịch bản khỏi chỉ thị hệ thống bằng cấu trúc phân cách rõ ràng.",
           "Kiểm tra tính hợp lệ của trạng thái nghiệp vụ tại từng bước chuyển tiếp trong quy trình.",
         ],
-    ["AI Scenario Analyzer", `pattern:${detection.primary_pattern}`],
+    ["AI Scenario Analyzer", detection.primary_pattern],
   );
 
   const resourceList =
@@ -1121,10 +1141,9 @@ function buildContextualAiAnalysis(
       ? `Combining ${primaryInfo.friendlyName} with connected resources (${resourceList}) creates chained attack paths where untrusted retrieved content can trigger unintended tool calls or expose sensitive records.`
       : `Sự kết hợp giữa mô hình ${primaryInfo.friendlyName.toLowerCase()} và tài nguyên tích hợp (${resourceList}) tạo ra đường dẫn liên hoàn, cho phép dữ liệu truy xuất không tin cậy kích hoạt công cụ hoặc làm lộ bản ghi nhạy cảm.`,
     "Cross-component indirect injection & tool-chaining exfiltration",
+    "leak",
     3,
-    4,
-    answers.resources.includes("web_search") || answers.resources.includes("external_tools") ? 1 : 0,
-    sensDelta,
+    3,
     ["OWASP LLM02:2025 Sensitive Information Disclosure", "OWASP LLM06:2025 Excessive Agency"],
     ["MAP 2.3", "MEASURE 2.10", "MANAGE 2.4"],
     ["CTRL_TOOL_ALLOWLIST", "CTRL_DLP_REDACTION", "CTRL_RAG_ACL"],
@@ -1137,7 +1156,7 @@ function buildContextualAiAnalysis(
           "Áp dụng kiểm tra tham số chặt chẽ và giới hạn đặc quyền tối thiểu giữa bước tra cứu và bước gọi công cụ.",
           "Che dấu trường dữ liệu nhạy cảm trước khi chuyển bản ghi sang công cụ hoặc tác nhân kế tiếp.",
         ],
-    ["AI Cross-Node Analyzer", ...answers.resources.map((r) => `resource:${r}`)],
+    ["AI Cross-Node Analyzer", ...answers.resources.map((r) => `res:${r}`)],
   );
 
   const ai03 = scoreAiTemplate(
@@ -1149,10 +1168,9 @@ function buildContextualAiAnalysis(
       ? `With human oversight set to ${detection.human_oversight} across ${detection.is_multi_agent ? "a multi-agent topology" : "an agentic execution loop"}, cascading reasoning errors or unverified actions can mutate system state without auditability.`
       : `Với mức độ giám sát con người là ${detection.human_oversight} trên ${detection.is_multi_agent ? "cấu trúc đa tác nhân" : "vòng lặp suy luận tác nhân"}, sai lệch tích lũy hoặc thao tác chưa xác thực có thể làm thay đổi trạng thái hệ thống ngoài ý muốn.`,
     "Autonomous state mutation & multi-step governance drift",
+    "control",
     3,
     3,
-    autoDelta,
-    detection.is_multi_agent ? 1 : 0,
     ["OWASP LLM06:2025 Excessive Agency", "OWASP LLM10:2025 Unbounded Consumption"],
     ["GOVERN 1.4", "MEASURE 2.8", "MANAGE 4.1"],
     ["CTRL_DETERMINISTIC_ROUTER", "CTRL_SCOPED_DELEGATION", "CTRL_IMMUTABLE_TRACE_LOG"],
@@ -1165,7 +1183,7 @@ function buildContextualAiAnalysis(
           "Thiết lập cổng kiểm tra chính sách cố định trước mọi thao tác làm thay đổi dữ liệu hoặc trạng thái.",
           "Lưu nhật ký bất biến cho toàn bộ các bước suy luận và chuyển giao tác vụ giữa các tác nhân.",
         ],
-    ["AI Governance Analyzer", `oversight:${detection.human_oversight}`],
+    ["AI Governance Analyzer", `HITL:${detection.human_oversight}`],
   );
 
   const aiRisks = [ai01, ai02, ai03].sort((a, b) => b.score - a.score || b.impact - a.impact);
@@ -1224,28 +1242,50 @@ function buildContextualAiAnalysis(
   };
 }
 
+export interface BuildReportOptions {
+  activeBlueprints?: CustomBlueprintRecord[];
+  allCustomControls?: CustomBlueprintRecord[];
+}
+
 export function buildRiskReport(
   detection: PatternDetection,
   answers: QuestionnaireAnswers,
   activeControls: string[] = [],
   language: Language = "vi",
+  options: BuildReportOptions = {},
 ): RiskReport {
   const isEn = language === "en";
   const llmAddedSet = new Set<AgenticPattern>(detection.llm_added_patterns ?? []);
+  const envShifts = computeEnvironmentShifts(detection, answers, language);
+  const customControls = options.allCustomControls ?? [];
+  const activeBlueprints = options.activeBlueprints ?? [];
+
   const collected = new Map<
     string,
-    { template: RiskTemplate; triggeredBy: Set<string>; hasSystemTrigger: boolean }
+    {
+      template: RiskTemplate;
+      triggeredBy: Set<string>;
+      origin: RiskOrigin;
+      isCustomBlueprint?: boolean;
+    }
   >();
-  const add = (templates: RiskTemplate[], source: string, isSystemTrigger: boolean): void => {
+
+  const add = (
+    templates: RiskTemplate[],
+    source: string,
+    origin: RiskOrigin,
+    isCustomBlueprint = false,
+  ): void => {
     for (const template of templates) {
       const entry = collected.get(template.id) ?? {
         template,
         triggeredBy: new Set<string>(),
-        hasSystemTrigger: false,
+        origin,
+        isCustomBlueprint,
       };
       entry.triggeredBy.add(source);
-      if (isSystemTrigger) {
-        entry.hasSystemTrigger = true;
+      if (origin === "system_rule" && entry.origin === "ai_inferred_pattern") {
+        entry.origin = "system_rule";
       }
       collected.set(template.id, entry);
     }
@@ -1253,43 +1293,85 @@ export function buildRiskReport(
 
   for (const pattern of detection.patterns) {
     const isAiOnlyPattern = detection.source === "llm" && llmAddedSet.has(pattern);
-    add(PATTERN_RISKS[pattern], PATTERN_TECH_NAMES[pattern], !isAiOnlyPattern);
+    add(
+      PATTERN_RISKS[pattern],
+      pattern,
+      isAiOnlyPattern ? "ai_inferred_pattern" : "system_rule",
+    );
   }
   for (const resource of answers.resources) {
-    add(RESOURCE_RISKS[resource], `resource:${resource}`, true);
+    add(RESOURCE_RISKS[resource], `res:${resource}`, "system_rule");
   }
-  add(BASELINE_RISKS, "baseline", true);
+  add(BASELINE_RISKS, "BASELINE:LLM", "system_rule");
+
+  for (const bp of activeBlueprints) {
+    if (bp.category === "control") continue;
+    const bpTemplates: RiskTemplate[] = bp.risks.map((cr) => ({
+      id: cr.id,
+      title: cr.title,
+      titleEn: cr.title,
+      explanation: cr.explanation || bp.description,
+      explanationEn: cr.explanation || bp.description,
+      likelihood: clamp(cr.base_l),
+      impact: clamp(cr.base_i),
+      kind: cr.kind,
+      recommendations: [
+        cr.recommendation ||
+          (isEn
+            ? `Enforce strict input/output contracts and access controls on ${bp.name}.`
+            : `Thiết lập kiểm tra đầu vào/đầu ra và phân quyền chặt cho ${bp.name}.`),
+      ],
+      recommendationsEn: [
+        cr.recommendation ||
+          `Enforce strict input/output contracts and access controls on ${bp.name}.`,
+      ],
+      technical: {
+        name: cr.title,
+        owasp: cr.owasp.length > 0 ? cr.owasp : ["OWASP LLM06:2025 Excessive Agency"],
+        nist: cr.nist.length > 0 ? cr.nist : ["MAP 4.1", "MANAGE 2.2"],
+        references: [...cr.owasp, ...cr.nist],
+        mitigationControlIds: cr.mitigation_control_ids,
+      },
+    }));
+    add(bpTemplates, `✦ ${bp.code}`, "custom_blueprint", true);
+  }
 
   const activeSet = new Set(activeControls);
 
   const risks: ReportedRisk[] = [...collected.values()].map(
-    ({ template, triggeredBy, hasSystemTrigger }) => {
-      const adjustments = adjustmentsFor(template, detection, answers, language);
-      const contextLikelihood = clamp(
-        template.likelihood + adjustments.reduce((sum, item) => sum + (item.likelihood ?? 0), 0),
-      );
-      const impact = clamp(
-        template.impact + adjustments.reduce((sum, item) => sum + (item.impact ?? 0), 0),
-      );
+    ({ template, triggeredBy, origin, isCustomBlueprint }) => {
+      const contextLikelihood = clamp(template.likelihood + envShifts.deltaL);
+      const contextImpact = clamp(template.impact + envShifts.deltaI);
+      const contextScore = contextLikelihood * contextImpact;
 
       const applicableIds = template.technical.mitigationControlIds;
-      const appliedIds = applicableIds.filter((id) => activeSet.has(id));
-      const missingIds = applicableIds.filter((id) => !activeSet.has(id));
-      const rawDiscount = appliedIds.reduce(
-        (sum, id) => sum + (TECHNICAL_CONTROLS[id]?.weight ?? 0),
-        0,
+      const appliedBuiltIn = applicableIds.filter((id) => activeSet.has(id));
+      const matchingCustomControls = customControls.filter(
+        (cc) =>
+          activeSet.has(cc.code) &&
+          (cc.protected_kinds.length === 0 || cc.protected_kinds.includes(template.kind)),
       );
+      const appliedIds = [
+        ...appliedBuiltIn,
+        ...matchingCustomControls.map((cc) => cc.code),
+      ];
+      const missingIds = applicableIds.filter((id) => !activeSet.has(id));
+
+      const rawDiscount =
+        appliedBuiltIn.reduce((sum, id) => sum + (TECHNICAL_CONTROLS[id]?.weight ?? 0), 0) +
+        matchingCustomControls.reduce((sum, cc) => sum + cc.discount_weight, 0);
       const discountWeight = Math.min(0.8, rawDiscount);
+
+      const score = Math.max(1, round1(contextScore * (1 - discountWeight)));
       const likelihood = clamp(Math.round(contextLikelihood * (1 - discountWeight)));
-      const score = likelihood * impact;
       const severity = severityFor(score);
 
-      const noteList = adjustments.map((item) => item.note);
+      const noteList = [...envShifts.reasons];
       if (discountWeight > 0) {
         noteList.push(
           isEn
-            ? `Applied ${appliedIds.length} technical controls (${appliedIds.join(", ")}): ${(discountWeight * 100).toFixed(0)}% discount → L = ${likelihood}.`
-            : `Áp dụng ${appliedIds.length} kiểm soát kỹ thuật (${appliedIds.join(", ")}): giảm ${(discountWeight * 100).toFixed(0)}% → L = ${likelihood}.`,
+            ? `Applied ${appliedIds.length} control(s) (${appliedIds.join(", ")}): -${(discountWeight * 100).toFixed(0)}% → R = ${formatScore(score)}/25.`
+            : `Áp dụng ${appliedIds.length} kiểm soát (${appliedIds.join(", ")}): giảm ${(discountWeight * 100).toFixed(0)}% → R = ${formatScore(score)}/25.`,
         );
       }
 
@@ -1298,15 +1380,17 @@ export function buildRiskReport(
         title: isEn ? template.titleEn : template.title,
         explanation: isEn ? template.explanationEn : template.explanation,
         likelihood,
-        impact,
+        impact: contextImpact,
         score,
         severity,
         severityLabel: getSeverityLabel(severity, language),
         recommendations: isEn ? template.recommendationsEn : template.recommendations,
         adjustments: noteList,
-        origin: hasSystemTrigger ? "system_rule" : "ai_inferred_pattern",
+        origin,
+        isCustomBlueprint,
         technical: {
           name: template.technical.name,
+          kind: template.kind,
           owasp: template.technical.owasp,
           nist: template.technical.nist,
           references: template.technical.references,
@@ -1314,7 +1398,11 @@ export function buildRiskReport(
           baseLikelihood: template.likelihood,
           contextLikelihood,
           baseImpact: template.impact,
+          contextImpact,
           baseScore: template.likelihood * template.impact,
+          contextScore,
+          envDeltaL: envShifts.deltaL,
+          envDeltaI: envShifts.deltaI,
           mitigationControlIds: applicableIds,
           appliedControlIds: appliedIds,
           missingControlIds: missingIds,
@@ -1324,12 +1412,23 @@ export function buildRiskReport(
     },
   );
 
-  const aiAnalysis = buildContextualAiAnalysis(detection, answers, activeControls, language);
+  const aiAnalysis = buildContextualAiAnalysis(
+    detection,
+    answers,
+    activeControls,
+    language,
+    envShifts,
+    customControls,
+  );
   risks.push(...aiAnalysis.aiRisks);
 
   risks.sort((a, b) => b.score - a.score || b.impact - a.impact);
 
   const overallScore = risks.length > 0 ? risks[0].score : 1;
+  const meanScore =
+    risks.length > 0
+      ? round1(risks.reduce((acc, r) => acc + r.score, 0) / risks.length)
+      : 1;
   const overallSeverity = severityFor(overallScore);
   const topActions = [
     ...new Set(
@@ -1358,8 +1457,10 @@ export function buildRiskReport(
     ),
     summary: summaryText,
     overallScore,
+    meanScore,
     overallSeverity,
     overallSeverityLabel: getSeverityLabel(overallSeverity, language),
+    environment: envShifts,
     oversightNote: OVERSIGHT_NOTES[language][detection.human_oversight],
     risks,
     aiAnalysis,

@@ -2,7 +2,7 @@ import { useState } from "react";
 
 import { UI_STRINGS } from "../agentic/preferences";
 import {
-  buildRiskReport,
+  formatScore,
   getSeverityLabel,
   type ReportedRisk,
   type RiskReport as RiskReportData,
@@ -19,11 +19,16 @@ interface RiskReportProps {
   onRestart: () => void;
 }
 
+import {
+  UNIFIED_SEVERITY_BG,
+  UNIFIED_SEVERITY_COLORS,
+} from "../agentic/severityPalette";
+
 const SEVERITY_STYLE: Record<Severity, { color: string; text: string; bg: string }> = {
-  Low: { color: "#15803d", text: "#ffffff", bg: "#dcfce7" },
-  Medium: { color: "#b45309", text: "#ffffff", bg: "#fef3c7" },
-  High: { color: "#c2410c", text: "#ffffff", bg: "#ffedd5" },
-  Critical: { color: "#b91c1c", text: "#ffffff", bg: "#fee2e2" },
+  Low: { color: UNIFIED_SEVERITY_COLORS.Low, text: "#ffffff", bg: UNIFIED_SEVERITY_BG.Low },
+  Medium: { color: UNIFIED_SEVERITY_COLORS.Medium, text: "#ffffff", bg: UNIFIED_SEVERITY_BG.Medium },
+  High: { color: UNIFIED_SEVERITY_COLORS.High, text: "#ffffff", bg: UNIFIED_SEVERITY_BG.High },
+  Critical: { color: UNIFIED_SEVERITY_COLORS.Critical, text: "#ffffff", bg: UNIFIED_SEVERITY_BG.Critical },
 };
 
 const OVERALL_MESSAGE: Record<Language, Record<Severity, string>> = {
@@ -127,7 +132,7 @@ function RiskItem({
                 />
                 <SourceBadge
                   kind="system"
-                  label={`${risk.likelihood}×${risk.impact} = ${risk.score}/25`}
+                  label={`${formatScore(risk.score)}/25`}
                 />
               </>
             ) : isAiInferred ? (
@@ -174,7 +179,7 @@ function RiskItem({
 }
 
 export function RiskReport({
-  report: rawReport,
+  report,
   savedId,
   apiBaseUrl,
   language = "vi",
@@ -183,7 +188,6 @@ export function RiskReport({
 }: RiskReportProps): JSX.Element {
   const strings = UI_STRINGS[language];
   const isEn = language === "en";
-  const report = buildRiskReport(rawReport.detection, rawReport.answers, [], language);
   const [saving, setSaving] = useState(false);
   const [saveMessage, setSaveMessage] = useState<string | null>(null);
   const [riskFilter, setRiskFilter] = useState<"all" | "system" | "ai">("all");
@@ -294,7 +298,8 @@ export function RiskReport({
         <p className="report__overall-value" style={{ color: overall.color }}>
           <SeverityDot severity={report.overallSeverity} />
           <span>
-            {report.overallSeverityLabel} ({report.overallScore}/25)
+            {report.overallSeverityLabel} (Max {formatScore(report.overallScore)}/25 ·{" "}
+            {isEn ? "Mean" : "TB"} {formatScore(report.meanScore)}/25)
           </span>
         </p>
         <p>{OVERALL_MESSAGE[language][report.overallSeverity]}</p>

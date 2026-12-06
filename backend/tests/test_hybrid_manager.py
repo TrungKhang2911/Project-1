@@ -107,3 +107,42 @@ def test_custom_component_is_assessed_by_llm_without_static_rules() -> None:
     assert custom_risk.residual_score == 12
     assert response.overall_risk_score == 12
     assert response.risk_matrix_summary[2][3] == 1
+
+
+class EmptyLLMRiskAnalyzer:
+    async def analyze(
+        self, _request: AssessmentRequest
+    ) -> list[EvaluatedRiskResult]:
+        return []
+
+    async def analyze_custom_component(
+        self, _node: NodeInput
+    ) -> list[EvaluatedRiskResult]:
+        return []
+
+
+def test_custom_component_falls_back_when_llm_unavailable() -> None:
+    with KB_PATH.open("r", encoding="utf-8") as file:
+        knowledge_base = KnowledgeBaseDocument.model_validate(json.load(file))
+    manager = HybridRiskManager(
+        KnowledgeBaseManager(knowledge_base),
+        EmptyLLMRiskAnalyzer(),
+    )
+    request = AssessmentRequest(
+        architecture=[
+            {
+                "node_type": "Other",
+                "custom_description": "Legacy Billing Webhook",
+                "is_public": True,
+                "controls": [],
+            }
+        ]
+    )
+
+    response = asyncio.run(manager.assess_hybrid_architecture(request))
+    assert len(response.results) == 1
+    fallback = response.results[0]
+    assert fallback.risk_id == "CUSTOM-01"
+    assert fallback.source_component == "Legacy Billing Webhook"
+    assert fallback.residual_score == 16
+    assert fallback.severity_level == "High"

@@ -10,12 +10,16 @@ from app.core.assessment_store import (
     format_csv_report,
     format_markdown_report,
 )
+from app.core.blueprint_store import CustomBlueprintStore
 from app.core.custom_node_analyzer import CustomNodeAnalyzer
 from app.core.hybrid_manager import HybridRiskManager
 from app.core.kb_manager import KnowledgeBaseManager
 from app.core.pattern_detector import PatternDetector
 from app.schemas.agentic_schema import (
     ClassificationResponse,
+    CustomBlueprintCreate,
+    CustomBlueprintRecord,
+    CustomBlueprintsListResponse,
     CustomFlowNodeRequest,
     CustomFlowNodeResponse,
     GraphAnalysisRequest,
@@ -60,6 +64,41 @@ def get_assessment_store(request: Request) -> AssessmentStore:
     if not isinstance(store, AssessmentStore):
         raise RuntimeError("The assessment store is not initialized.")
     return store
+
+
+def get_blueprint_store(request: Request) -> CustomBlueprintStore:
+    store = getattr(request.app.state, "blueprint_store", None)
+    if not isinstance(store, CustomBlueprintStore):
+        raise RuntimeError("The custom blueprint store is not initialized.")
+    return store
+
+
+@router.get("/agentic/blueprints", response_model=CustomBlueprintsListResponse)
+def list_custom_blueprints(
+    store: CustomBlueprintStore = Depends(get_blueprint_store),
+) -> CustomBlueprintsListResponse:
+    return CustomBlueprintsListResponse(blueprints=store.list_blueprints())
+
+
+@router.post(
+    "/agentic/blueprints",
+    response_model=CustomBlueprintRecord,
+    status_code=201,
+)
+def create_custom_blueprint(
+    payload: CustomBlueprintCreate,
+    store: CustomBlueprintStore = Depends(get_blueprint_store),
+) -> CustomBlueprintRecord:
+    return store.save(payload)
+
+
+@router.delete("/agentic/blueprints/{blueprint_id}", status_code=204)
+def delete_custom_blueprint(
+    blueprint_id: str,
+    store: CustomBlueprintStore = Depends(get_blueprint_store),
+) -> None:
+    if not store.delete(blueprint_id):
+        raise HTTPException(status_code=404, detail="Custom blueprint not found.")
 
 
 @router.post("/agentic/classify", response_model=ClassificationResponse)

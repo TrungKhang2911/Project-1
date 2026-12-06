@@ -197,7 +197,7 @@ class SavedRiskItem(StrictModel):
     explanation: str = Field(min_length=1, max_length=1000)
     likelihood: int = Field(ge=1, le=5)
     impact: int = Field(ge=1, le=5)
-    score: int = Field(ge=1, le=25)
+    score: float = Field(ge=1.0, le=25.0)
     severity: Literal["Low", "Medium", "High", "Critical"]
     severityLabel: str = Field(min_length=1, max_length=50)
     recommendations: list[str] = Field(default_factory=list, max_length=10)
@@ -207,12 +207,13 @@ class SavedRiskItem(StrictModel):
 class SavedAssessmentCreate(StrictModel):
     answers: QuestionnaireAnswers
     detection: PatternDetection
-    overall_score: int = Field(ge=1, le=25)
+    overall_score: float = Field(ge=1.0, le=25.0)
+    mean_score: float | None = Field(default=None, ge=1.0, le=25.0)
     overall_severity: Literal["Low", "Medium", "High", "Critical"]
     overall_severity_label: str = Field(min_length=1, max_length=50)
     oversight_note: str = Field(min_length=1, max_length=500)
     top_actions: list[str] = Field(default_factory=list, max_length=10)
-    risks: list[SavedRiskItem] = Field(min_length=1, max_length=30)
+    risks: list[SavedRiskItem] = Field(min_length=1, max_length=40)
 
 
 class SavedAssessmentRecord(SavedAssessmentCreate):
@@ -314,3 +315,39 @@ class GraphAnalysisResult(StrictModel):
 
 class GraphAnalysisResponse(StrictModel):
     analysis: GraphAnalysisResult
+
+
+CustomBlueprintCategory = Literal["pattern", "component", "control"]
+
+
+class CustomBlueprintRisk(StrictModel):
+    id: str = Field(min_length=1, max_length=60)
+    title: str = Field(min_length=1, max_length=200)
+    explanation: str = Field(default="", max_length=600)
+    kind: RiskKindLiteral = "action"
+    base_l: int = Field(ge=1, le=5)
+    base_i: int = Field(ge=1, le=5)
+    owasp: list[str] = Field(default_factory=list, max_length=5)
+    nist: list[str] = Field(default_factory=list, max_length=5)
+    mitigation_control_ids: list[str] = Field(default_factory=list, max_length=12)
+    recommendation: str = Field(default="", max_length=400)
+
+
+class CustomBlueprintCreate(StrictModel):
+    code: str = Field(min_length=1, max_length=60)
+    name: str = Field(min_length=1, max_length=120)
+    description: str = Field(min_length=1, max_length=600)
+    category: CustomBlueprintCategory
+    risks: list[CustomBlueprintRisk] = Field(default_factory=list, max_length=5)
+    discount_weight: float = Field(default=0.25, ge=0.05, le=0.80)
+    protected_kinds: list[RiskKindLiteral] = Field(default_factory=list, max_length=6)
+    ai_generated: bool = False
+
+
+class CustomBlueprintRecord(CustomBlueprintCreate):
+    blueprint_id: str = Field(min_length=1, max_length=64)
+    created_at: str = Field(min_length=1, max_length=64)
+
+
+class CustomBlueprintsListResponse(StrictModel):
+    blueprints: list[CustomBlueprintRecord]

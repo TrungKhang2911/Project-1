@@ -13,6 +13,7 @@ from fastapi.responses import JSONResponse
 
 from app.api.routes import router
 from app.core.assessment_store import AssessmentStore
+from app.core.blueprint_store import CustomBlueprintStore
 from app.core.custom_node_analyzer import CustomNodeAnalyzer
 from app.core.db_adapter import KnowledgeBaseLoadError, KnowledgeBaseRepository
 from app.core.config import Settings
@@ -48,6 +49,7 @@ async def lifespan(application: FastAPI) -> AsyncGenerator[None, None]:
     application.state.pattern_detector = PatternDetector()
     application.state.custom_node_analyzer = CustomNodeAnalyzer()
     application.state.assessment_store = AssessmentStore()
+    application.state.blueprint_store = CustomBlueprintStore()
     application.state.hybrid_manager = HybridRiskManager(
         application.state.kb_manager,
         application.state.llm_analyzer,
